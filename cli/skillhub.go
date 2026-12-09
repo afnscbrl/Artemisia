@@ -64,6 +64,9 @@ func (h *skillHub) Names() []string {
 	list := h.reg.List()
 	out := make([]string, 0, len(list))
 	for _, s := range list {
+		if h.reg.Blocked(s.Name) {
+			continue
+		}
 		out = append(out, s.Name)
 	}
 	sort.Strings(out)
@@ -79,13 +82,91 @@ func (h *skillHub) Hint() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var b strings.Builder
-	for i, s := range h.reg.List() {
-		if i >= maxReminderSkills {
+	shown := 0
+	for _, s := range h.reg.List() {
+		if h.reg.Blocked(s.Name) {
+			continue
+		}
+		if shown >= maxReminderSkills {
 			break
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", s.Name, skillReminderDesc(s))
+		shown++
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// Blocked reports whether a skill is blocked for this session. The registry is
+// shared by the live session, planner/worker sessions and their reminders.
+func (h *skillHub) Blocked(name string) bool {
+	if h == nil || h.reg == nil {
+		return false
+	}
+	return h.reg.Blocked(name)
+}
+
+// BlockAllActive reports whether every skill is blocked.
+func (h *skillHub) BlockAllActive() bool {
+	if h == nil || h.reg == nil {
+		return false
+	}
+	return h.reg.BlockAllActive()
+}
+
+// BlockAll blocks every skill for this session; UnblockAll clears the global
+// and per-skill blocks.
+func (h *skillHub) BlockAll() {
+	if h != nil && h.reg != nil {
+		h.reg.BlockAll()
+	}
+}
+
+func (h *skillHub) UnblockAll() {
+	if h != nil && h.reg != nil {
+		h.reg.UnblockAll()
+	}
+}
+
+func (h *skillHub) Block(name string) {
+	if h != nil && h.reg != nil {
+		h.reg.Block(name)
+	}
+}
+
+func (h *skillHub) Unblock(name string) {
+	if h != nil && h.reg != nil {
+		h.reg.Unblock(name)
+	}
+}
+
+// ToggleBlock flips one skill's blocked state and returns the new state.
+func (h *skillHub) ToggleBlock(name string) bool {
+	if h == nil || h.reg == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	if h.reg.BlockAllActive() {
+		return true
+	}
+	if h.reg.Blocked(name) {
+		h.reg.Unblock(name)
+		return false
+	}
+	h.reg.Block(name)
+	return true
+}
+
+// ToggleBlockAll flips the global block and returns the new state. Turning it
+// off clears per-skill blocks as well.
+func (h *skillHub) ToggleBlockAll() bool {
+	if h == nil || h.reg == nil {
+		return false
+	}
+	if h.reg.BlockAllActive() {
+		h.reg.UnblockAll()
+		return false
+	}
+	h.reg.BlockAll()
+	return true
 }
 
 func (h *skillHub) IsEphemeral(name string) bool {
@@ -176,7 +257,7 @@ func (h *skillHub) Reminder() string {
 	var b strings.Builder
 	var loaded []skill.Skill
 	for _, s := range h.reg.List() {
-		if h.ephemeral[s.Name] {
+		if h.ephemeral[s.Name] || h.reg.Blocked(s.Name) {
 			continue
 		}
 		loaded = append(loaded, s)
@@ -195,19 +276,24 @@ func (h *skillHub) Reminder() string {
 	if len(h.ephemeral) > 0 {
 		names := make([]string, 0, len(h.ephemeral))
 		for name := range h.ephemeral {
+			if h.reg.Blocked(name) {
+				continue
+			}
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("## Ephemeral skills (operator-added this session)\n")
-		for _, name := range names {
-			desc := ""
-			if s, ok := h.reg.Get(name); ok {
-				desc = skillReminderDesc(s)
+		if len(names) > 0 {
+			if b.Len() > 0 {
+				b.WriteString("\n")
 			}
-			fmt.Fprintf(&b, "- %s: %s\n", name, desc)
+			b.WriteString("## Ephemeral skills (operator-added this session)\n")
+			for _, name := range names {
+				desc := ""
+				if s, ok := h.reg.Get(name); ok {
+					desc = skillReminderDesc(s)
+				}
+				fmt.Fprintf(&b, "- %s: %s\n", name, desc)
+			}
 		}
 	}
 

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artemisia/orchestrator"
+	"github.com/afnscbrl/Artemisia/orchestrator"
 	"github.com/afnscbrl/Norma/harness"
 	"github.com/afnscbrl/Norma/llm"
 	"github.com/afnscbrl/Norma/permission"
@@ -182,5 +182,49 @@ func TestTUIShowsAgentsFromOrchestration(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Fatalf("graph view missing %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestTUIGraphExpandsResultsAndFacts(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 200})
+	resultMarker := "RESULT_MARKER"
+	factMarker := "FACT_MARKER"
+	m.hasOrch = true
+	m.orch = orchestrator.State{
+		Goal: "graph goal", Status: "running", Round: 1, MaxRounds: 2,
+		Intents: []orchestrator.Intent{{
+			ID: "i-1-1", Summary: "Check IDOR", Status: "done",
+			Result:    strings.Repeat("resultado ", 30) + resultMarker,
+			CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		}},
+		Facts: []string{strings.Repeat("fato ", 30) + factMarker},
+	}
+	m.setTab(tabGraph)
+	view := m.View()
+	if strings.Contains(view, resultMarker) || strings.Contains(view, factMarker) {
+		t.Fatalf("collapsed graph already expanded:\n%s", view)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	view = m.View()
+	if !m.graphResultsExpanded || !strings.Contains(view, resultMarker) {
+		t.Fatalf("results did not expand:\n%s", view)
+	}
+	if strings.Contains(view, factMarker) {
+		t.Fatalf("facts expanded with results:\n%s", view)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	view = m.View()
+	if !m.graphFactsExpanded || !strings.Contains(view, factMarker) {
+		t.Fatalf("facts did not expand:\n%s", view)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	view = m.View()
+	if m.graphResultsExpanded || m.graphFactsExpanded {
+		t.Fatal("e did not collapse both sections")
+	}
+	if strings.Contains(view, resultMarker) || strings.Contains(view, factMarker) {
+		t.Fatalf("graph still expanded after e:\n%s", view)
 	}
 }

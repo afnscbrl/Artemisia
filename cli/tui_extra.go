@@ -26,13 +26,30 @@ func (m *tuiModel) renderSkills() string {
 	hub := m.app.skillHub
 	all := hub.List()
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s\n\n", stHeading.Render("Skills"), stMuted.Render(fmt.Sprintf("%d loaded", len(all))))
+	blockedCount := 0
+	for _, s := range all {
+		if hub.Blocked(s.Name) {
+			blockedCount++
+		}
+	}
+	state := fmt.Sprintf("%d loaded · %d blocked", len(all), blockedCount)
+	if hub.BlockAllActive() {
+		state = fmt.Sprintf("%d loaded · ALL BLOCKED", len(all))
+	}
+	fmt.Fprintf(&b, "%s  %s\n\n", stHeading.Render("Skills"), stMuted.Render(state))
 	if len(all) == 0 {
 		b.WriteString(stMuted.Render("No skills loaded. Set --skills to a skills directory."))
 	} else {
-		fmt.Fprintf(&b, "%-28s %-16s %-6s %s\n", "NAME", "SOURCE", "USES", "DESCRIPTION")
+		cursor := m.skillCursor
+		if cursor >= len(all) {
+			cursor = len(all) - 1
+		}
+		if cursor < 0 {
+			cursor = 0
+		}
+		fmt.Fprintf(&b, "%-28s %-16s %-6s %-14s %s\n", "NAME", "SOURCE", "USES", "STATE", "DESCRIPTION")
 		b.WriteString(stMuted.Render(strings.Repeat("─", maxInt(20, m.viewport.Width-2))) + "\n")
-		for _, s := range all {
+		for i, s := range all {
 			source := "file"
 			if hub.IsEphemeral(s.Name) {
 				source = "ephemeral"
@@ -41,8 +58,17 @@ func (m *tuiModel) renderSkills() string {
 			if desc == "" {
 				desc = s.WhenToUse
 			}
-			fmt.Fprintf(&b, "%-28s %-16s %-6d %s\n",
-				truncate(s.Name, 28), source, hub.Uses(s.Name), truncate(desc, 80))
+			skillState := "available"
+			if hub.Blocked(s.Name) {
+				skillState = "blocked"
+			}
+			line := fmt.Sprintf("%-28s %-16s %-6d %-14s %s",
+				truncate(s.Name, 28), source, hub.Uses(s.Name), skillState, truncate(desc, 80))
+			if i == cursor {
+				b.WriteString(stAccent.Render("› ") + stAccent.Render(line) + "\n")
+			} else {
+				b.WriteString("  " + line + "\n")
+			}
 		}
 	}
 
@@ -55,8 +81,47 @@ func (m *tuiModel) renderSkills() string {
 			fmt.Fprintf(&b, "  %-28s %2d×  last %s\n", truncate(u.Name, 28), u.Count, u.Last.Format("15:04:05"))
 		}
 	}
-	b.WriteString("\n" + stMuted.Render("a: add ephemeral skill · the agent invokes skills through the Skill tool"))
+	b.WriteString("\n" + stMuted.Render("↑/↓: select · b: block/unblock selected · B: block/unblock all · a: add ephemeral skill"))
 	return b.String()
+}
+
+func (m *tuiModel) skillCommand(args string) {
+	hub := m.app.skillHub
+	if hub == nil {
+		m.appendChat("system", "Skills unavailable.")
+		return
+	}
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		m.setTab(tabSkills)
+		return
+	}
+	action := strings.ToLower(fields[0])
+	if (action != "block" && action != "unblock") || len(fields) < 2 {
+		m.appendChat("system", "usage: /skills [block|unblock <name|all>]")
+		m.refreshViewport()
+		return
+	}
+	target := fields[1]
+	if target == "all" {
+		if action == "block" {
+			hub.BlockAll()
+			m.appendChat("system", "all skills blocked for this session")
+		} else {
+			hub.UnblockAll()
+			m.appendChat("system", "all skills unblocked for this session")
+		}
+	} else if action == "block" {
+		hub.Block(target)
+		m.appendChat("system", "skill blocked: "+target)
+	} else if hub.BlockAllActive() {
+		m.appendChat("system", "all skills are blocked; use /skills unblock all first")
+	} else {
+		hub.Unblock(target)
+		m.appendChat("system", "skill unblocked: "+target)
+	}
+	m.snapshot()
+	m.refreshViewport()
 }
 
 func (m *tuiModel) renderMCP() string {

@@ -4,7 +4,7 @@ import (
 	"log"
 	"sync"
 
-	"github.com/Autumn-27/artemisia/rsi"
+	"github.com/afnscbrl/Artemisia/rsi"
 )
 
 // rsiRuntime binds the database-free lesson store to one harness session.

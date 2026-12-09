@@ -7,7 +7,7 @@
 The chat bot lets an operator talk to Artemisia from a chat app instead of the web UI. Telegram is the
 first transport. This page covers connecting a bot, who may use it, the task commands and the
 main-agent conversation. Remote approvals build on it
-([issue #5](https://github.com/BaaRai/Artemisia/issues/5)).
+([issue #5](https://github.com/afnscbrl/Artemisia/issues/5)).
 
 Outbound notifications (pushing findings to a chat) are a separate feature under
 **System → Notifications** and keep working without the bot.

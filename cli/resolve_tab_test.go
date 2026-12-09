@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artemisia/orchestrator"
+	"github.com/afnscbrl/Artemisia/orchestrator"
 	"github.com/afnscbrl/Norma/agentcore"
 	"github.com/afnscbrl/Norma/llm"
 	tea "github.com/charmbracelet/bubbletea"

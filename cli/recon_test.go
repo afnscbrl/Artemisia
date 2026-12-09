@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/artemisia/orchestrator"
+	"github.com/afnscbrl/Artemisia/orchestrator"
 	"github.com/afnscbrl/Norma/llm"
 	"github.com/afnscbrl/Norma/permission"
 )

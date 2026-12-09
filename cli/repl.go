@@ -311,6 +311,8 @@ func (u *ui) loop(ctx context.Context, h *app) error {
 				u.policyCommand(h)
 			case line == "/rsi" || strings.HasPrefix(line, "/rsi "):
 				u.rsiCommand(h, strings.TrimSpace(strings.TrimPrefix(line, "/rsi")))
+			case line == "/skills" || strings.HasPrefix(line, "/skills "):
+				u.skillsCommand(h, strings.TrimSpace(strings.TrimPrefix(line, "/skills")))
 			case line == "/model" || strings.HasPrefix(line, "/model "):
 				arg := strings.TrimSpace(strings.TrimPrefix(line, "/model"))
 				if arg == "" {
@@ -361,6 +363,8 @@ Commands:
   /auto <goal>       run the planner/worker loop autonomously until done
   /policy            show the enforced guardrails (scope, sandbox, egress)
   /rsi               show RSI mode/scope/lessons (also: /rsi mode auto|inject|shadow|off, /rsi adopt <id>, /rsi retire <id>)
+  /skills            list skills and blocked state
+  /skills block all | block <name> | unblock all | unblock <name>
   /yes               toggle auto-approve of mutating tool calls
   /thinking          toggle display of model reasoning
   /model [id]        show or switch the model (keeps the current access)
@@ -472,6 +476,68 @@ func (u *ui) rsiCommand(h *app, args string) {
 	default:
 		fmt.Fprintln(u.out, "usage: /rsi [mode auto|inject|shadow|off | adopt <id> | retire <id> | list]")
 	}
+}
+
+func (u *ui) skillsCommand(h *app, args string) {
+	if h == nil || h.skillHub == nil {
+		fmt.Fprintln(u.out, "Skills unavailable.")
+		return
+	}
+	hub := h.skillHub
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		all := hub.List()
+		blocked := 0
+		for _, s := range all {
+			if hub.Blocked(s.Name) {
+				blocked++
+			}
+		}
+		fmt.Fprintf(u.out, "skills: %d loaded, %d blocked", len(all), blocked)
+		if hub.BlockAllActive() {
+			fmt.Fprint(u.out, " (ALL BLOCKED)")
+		}
+		fmt.Fprintln(u.out)
+		for _, s := range all {
+			state := "available"
+			if hub.Blocked(s.Name) {
+				state = "blocked"
+			}
+			fmt.Fprintf(u.out, "  %-28s %s\n", truncate(s.Name, 28), state)
+		}
+		return
+	}
+	action := strings.ToLower(fields[0])
+	if action != "block" && action != "unblock" {
+		fmt.Fprintln(u.out, "usage: /skills [block|unblock <name|all>]")
+		return
+	}
+	if len(fields) < 2 {
+		fmt.Fprintf(u.out, "usage: /skills %s <name|all>\n", action)
+		return
+	}
+	target := fields[1]
+	if target == "all" {
+		if action == "block" {
+			hub.BlockAll()
+			fmt.Fprintln(u.out, "all skills blocked for this session")
+		} else {
+			hub.UnblockAll()
+			fmt.Fprintln(u.out, "all skills unblocked for this session")
+		}
+		return
+	}
+	if action == "block" {
+		hub.Block(target)
+		fmt.Fprintf(u.out, "skill blocked: %s\n", target)
+		return
+	}
+	if hub.BlockAllActive() {
+		fmt.Fprintln(u.out, "all skills are blocked; use /skills unblock all first")
+		return
+	}
+	hub.Unblock(target)
+	fmt.Fprintf(u.out, "skill unblocked: %s\n", target)
 }
 
 func (u *ui) policyCommand(h *app) {

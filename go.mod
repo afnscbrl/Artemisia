@@ -1,9 +1,9 @@
-module github.com/Autumn-27/artemisia
+module github.com/afnscbrl/Artemisia
 
 go 1.26.11
 
 require (
-	github.com/afnscbrl/Norma v0.0.0-20261209142325-534a1c58d7cb
+	github.com/afnscbrl/Norma v0.0.0-20261209164738-9d65fcab9c4d
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1

@@ -6,7 +6,7 @@ import (
 )
 
 // Extractor turns findings and retests into evidence-gated lessons. It mirrors
-// ARTEX's rules but writes to the JSONL store instead of PostgreSQL.
+// afnscbrl's rules but writes to the JSONL store instead of PostgreSQL.
 type Extractor struct {
 	Store   *Store
 	Scope   string
@@ -14,7 +14,7 @@ type Extractor struct {
 	// AutoAdopt, when non-nil and true, promotes a candidate lesson to adopted
 	// once corroboration reaches autoAdoptSupport. This is the Hermes-like
 	// cross-session memory: one observation is a candidate, repeated evidence
-	// becomes standing guidance. Nil keeps ARTEX's owner-approval behavior.
+	// becomes standing guidance. Nil keeps afnscbrl's owner-approval behavior.
 	AutoAdopt func() bool
 }
 

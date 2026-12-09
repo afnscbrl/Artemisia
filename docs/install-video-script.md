@@ -31,7 +31,7 @@ script in the same pull request.
 ## Commands to record
 
 ```bash
-git clone https://github.com/BaaRai/Artemisia.git
+git clone https://github.com/afnscbrl/Artemisia.git
 cd Artemisia
 cp .env.example .env
 # edit .env: POSTGRES_PASSWORD=change-me-please

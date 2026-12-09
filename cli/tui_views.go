@@ -225,7 +225,9 @@ func (m *tuiModel) renderAgents() string {
 func (m *tuiModel) renderGraph() string {
 	var b strings.Builder
 	b.WriteString(stHeading.Render("Coverage / Graph") + "\n")
-	b.WriteString(severityBar(m.findings) + "\n\n")
+	b.WriteString(severityBar(m.findings) + "\n")
+	b.WriteString(stMuted.Render(fmt.Sprintf("results: %s · facts: %s  (r/f: toggle · e: both)",
+		expandedLabel(m.graphResultsExpanded), expandedLabel(m.graphFactsExpanded))) + "\n\n")
 	if m.hasOrch {
 		fmt.Fprintf(&b, "%s %s %s\n", stAccent.Render("GOAL"), m.orch.Goal, statusStyle(m.orch.Status).Render("["+m.orch.Status+"]"))
 		fmt.Fprintf(&b, "├─ %s round %d/%d\n", stMuted.Render("planner"), m.orch.Round, m.orch.MaxRounds)
@@ -244,7 +246,18 @@ func (m *tuiModel) renderGraph() string {
 				fmt.Fprintf(&b, "%s %s %s\n", fb, sevStyle(f.Severity).Render("["+strings.ToUpper(f.Severity)+"]"), truncate(f.Title, 60))
 			}
 			if in.Result != "" {
-				b.WriteString(stMuted.Render("│  ↳ "+truncate(in.Result, 120)) + "\n")
+				if m.graphResultsExpanded {
+					width := maxInt(20, m.viewport.Width-8)
+					for j, line := range strings.Split(wrapText(in.Result, width), "\n") {
+						prefix := "│    "
+						if j == 0 {
+							prefix = "│  ↳ "
+						}
+						b.WriteString(stMuted.Render(prefix+line) + "\n")
+					}
+				} else {
+					b.WriteString(stMuted.Render("│  ↳ "+truncate(in.Result, 120)) + "\n")
+				}
 			}
 		}
 		orphans := m.findingsWithoutIntent()
@@ -257,7 +270,18 @@ func (m *tuiModel) renderGraph() string {
 		if len(m.orch.Facts) > 0 {
 			b.WriteString("\n" + stHeading.Render("Facts") + "\n")
 			for _, f := range m.orch.Facts {
-				b.WriteString("  · " + truncate(f, 120) + "\n")
+				if m.graphFactsExpanded {
+					width := maxInt(20, m.viewport.Width-8)
+					for j, line := range strings.Split(wrapText(f, width), "\n") {
+						prefix := "    "
+						if j == 0 {
+							prefix = "  · "
+						}
+						b.WriteString(prefix + line + "\n")
+					}
+				} else {
+					b.WriteString("  · " + truncate(f, 120) + "\n")
+				}
 			}
 		}
 		return b.String()
@@ -286,6 +310,13 @@ func (m *tuiModel) renderGraph() string {
 		}
 	}
 	return b.String()
+}
+
+func expandedLabel(v bool) string {
+	if v {
+		return "expanded"
+	}
+	return "collapsed"
 }
 
 func (m *tuiModel) renderFindings() string {

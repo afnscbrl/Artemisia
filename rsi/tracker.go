@@ -13,7 +13,7 @@ type Tracker struct {
 }
 
 // NewTracker returns a tracker for one session. maxPerSession caps autonomous
-// adoptions, mirroring ARTEX's rsiAutoMaxPerTask.
+// adoptions, mirroring afnscbrl's rsiAutoMaxPerTask.
 func NewTracker(store *Store, scope, session string) *Tracker {
 	return &Tracker{store: store, scope: scope, session: session, maxPerSession: 2}
 }

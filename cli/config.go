@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artemisia/config"
+	"github.com/afnscbrl/Artemisia/config"
 )
 
 // Config is the harness configuration. Every field can be overridden by a flag

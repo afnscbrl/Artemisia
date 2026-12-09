@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/Autumn-27/artemisia/cli"
+	"github.com/afnscbrl/Artemisia/cli"
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".

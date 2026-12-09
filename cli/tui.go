@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artemisia/orchestrator"
-	"github.com/Autumn-27/artemisia/rsi"
+	"github.com/afnscbrl/Artemisia/orchestrator"
+	"github.com/afnscbrl/Artemisia/rsi"
 	"github.com/afnscbrl/Norma/harness"
 	"github.com/afnscbrl/Norma/llm"
 	"github.com/afnscbrl/Norma/permission"
@@ -277,9 +277,14 @@ type tuiModel struct {
 	orch     orchestrator.State
 	hasOrch  bool
 
+	// Graph tab expansion: long intent results and facts can be shown in full.
+	graphResultsExpanded bool
+	graphFactsExpanded   bool
+
 	endpoints   []Endpoint
 	inputs      []Input
 	inputCursor int
+	skillCursor int
 
 	asks      []*askItem
 	askCursor int
@@ -633,8 +638,72 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.active == tabSkills {
-		if key == "a" {
+		skills := m.app.skillHub.List()
+		switch key {
+		case "up", "k":
+			if m.skillCursor > 0 {
+				m.skillCursor--
+			}
+			m.refreshViewport()
+			return m, nil
+		case "down", "j":
+			if m.skillCursor < len(skills)-1 {
+				m.skillCursor++
+			}
+			m.refreshViewport()
+			return m, nil
+		case "b":
+			if len(skills) > 0 {
+				if m.skillCursor >= len(skills) {
+					m.skillCursor = len(skills) - 1
+				}
+				if m.skillCursor < 0 {
+					m.skillCursor = 0
+				}
+				name := skills[m.skillCursor].Name
+				before := m.app.skillHub.Blocked(name)
+				m.app.skillHub.ToggleBlock(name)
+				after := m.app.skillHub.Blocked(name)
+				switch {
+				case before == after && after:
+					m.appendActivity("skill " + name + " remains blocked by the all-skills block")
+				case after:
+					m.appendActivity("skill blocked: " + name)
+				default:
+					m.appendActivity("skill unblocked: " + name)
+				}
+				m.refreshViewport()
+			}
+			return m, nil
+		case "B":
+			all := m.app.skillHub.ToggleBlockAll()
+			if all {
+				m.appendActivity("all skills blocked for this session")
+			} else {
+				m.appendActivity("all skills unblocked for this session")
+			}
+			m.refreshViewport()
+			return m, nil
+		case "a":
 			m.openSkillEditor()
+			return m, nil
+		}
+	}
+
+	if m.active == tabGraph {
+		switch key {
+		case "r":
+			m.graphResultsExpanded = !m.graphResultsExpanded
+			m.refreshViewport()
+			return m, nil
+		case "f":
+			m.graphFactsExpanded = !m.graphFactsExpanded
+			m.refreshViewport()
+			return m, nil
+		case "e":
+			expand := !(m.graphResultsExpanded && m.graphFactsExpanded)
+			m.graphResultsExpanded, m.graphFactsExpanded = expand, expand
+			m.refreshViewport()
 			return m, nil
 		}
 	}
@@ -1005,7 +1074,7 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.shutdown()
 		return tea.Quit
 	case cmd == "/help":
-		m.appendChat("system", "commands: /auto <goal>, /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills, /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /yes, /clear, /quit")
+		m.appendChat("system", "commands: /auto <goal>, /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /yes, /clear, /quit")
 		m.setTab(tabChat)
 	case cmd == "/auto":
 		goal := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
@@ -1044,7 +1113,12 @@ func (m *tuiModel) command(text string) tea.Cmd {
 	case cmd == "/inputs":
 		m.setTab(tabInputs)
 	case cmd == "/skills":
-		m.setTab(tabSkills)
+		arg := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+		if arg == "" {
+			m.setTab(tabSkills)
+		} else {
+			m.skillCommand(arg)
+		}
 	case cmd == "/mcp":
 		m.setTab(tabMCP)
 	case cmd == "/findings":

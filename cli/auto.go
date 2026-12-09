@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Autumn-27/artemisia/guardrails"
-	"github.com/Autumn-27/artemisia/orchestrator"
-	"github.com/Autumn-27/artemisia/rsi"
+	"github.com/afnscbrl/Artemisia/guardrails"
+	"github.com/afnscbrl/Artemisia/orchestrator"
+	"github.com/afnscbrl/Artemisia/rsi"
 	"github.com/afnscbrl/Norma/agentcore"
 	"github.com/afnscbrl/Norma/compaction"
 	"github.com/afnscbrl/Norma/permission"

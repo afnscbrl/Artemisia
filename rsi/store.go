@@ -526,7 +526,7 @@ func (s *Store) All(scope string) []Lesson {
 
 // AdoptStagnant turns repeated finished directions with no finding into adopted
 // caution lessons. It returns the lessons newly adopted in this call, capped at
-// max. It is the harness equivalent of ARTEX's Loop B+ adoption.
+// max. It is the harness equivalent of afnscbrl's Loop B+ adoption.
 func (s *Store) AdoptStagnant(scope string, max int) ([]Lesson, error) {
 	return s.AdoptStagnantSession(scope, "", max)
 }

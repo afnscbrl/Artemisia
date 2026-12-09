@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Autumn-27/artemisia/rsi"
+	"github.com/afnscbrl/Artemisia/rsi"
 	"github.com/afnscbrl/Norma/agentcore"
 	"github.com/afnscbrl/Norma/harness"
 	"github.com/afnscbrl/Norma/llm"

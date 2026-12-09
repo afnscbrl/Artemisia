@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// Lesson kinds mirror the ARTEX lesson library.
+// Lesson kinds mirror the afnscbrl lesson library.
 const (
 	KindPositive = "positive"
 	KindNegative = "negative"

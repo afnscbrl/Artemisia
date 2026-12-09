@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artemisia/guardrails"
+	"github.com/afnscbrl/Artemisia/guardrails"
 	tea "github.com/charmbracelet/bubbletea"
 )
 

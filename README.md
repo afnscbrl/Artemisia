@@ -96,12 +96,12 @@ The same agent loop is observed through tabs:
 | **Agents** | planner + worker rows: status, current tool, findings, result; `−`/`+` changes the live worker limit under Goal |
 | **Ask** | pending worker approval requests in autonomous mode; select one and press `y`/`Enter` to allow or `n`/`d` to deny. The worker stays blocked until you answer — no timeout |
 | **Resolve** | blocked/failed intents; select one and press `Enter`/`r` to retry (re-dispatch next round) or `a` to accept as done |
-| **Graph** | goal → intents → findings/facts tree with a severity bar |
+| **Graph** | goal → intents → findings/facts tree with a severity bar; `r`/`f` expand results/facts, `e` toggles both |
 | **Endpoints** | every mapped endpoint: method, asset, path, auth, params and source location |
 | **Inputs** | direct and indirect inputs; select one and press `Enter` to open its source-to-sink flow |
 | **Findings** | vulnerabilities by severity/status, with location and endpoint |
 | **Guardrails** | sandbox, noise, egress proxy/scope, writable/read roots (editable) |
-| **Skills** | loaded skills, session usage counts, and operator-added ephemeral skills (`a` to add) |
+| **Skills** | loaded skills, blocked state, session usage and operator-added ephemeral skills; `↑/↓` select, `b` block/unblock selected, `B` block/unblock all, `a` add |
 | **MCP** | configured Model Context Protocol servers, load status and exposed tool counts |
 | **RSI** | lessons, support, status and store path |
 | **Activity** | tool/planner/RSI event log, newest first |
@@ -395,12 +395,16 @@ session as `context.md`. Seed it from a file or inline:
 
 ### Ephemeral skills
 
-The **Skills** tab lists every loaded skill, how many times it was invoked in
-this session (the "in use" section), and highlights operator-added skills. Press
-`a` to add an ephemeral skill (name, description, instructions); it is registered
-immediately and exposed to the agent's `Skill` tool for the rest of the session.
-The available skills are also listed in the **per-turn system reminder** (name +
-short description) so the model keeps them salient during long runs.
+The **Skills** tab lists every loaded skill, its blocked state, how many times
+it was invoked in this session (the "in use" section), and highlights
+operator-added skills. Select a row and press `b` to block/unblock that skill, or
+`B` to block/unblock all skills for the current session. Blocked skills are
+removed from the planner/worker hints and per-turn reminders, and the `Skill`
+tool rejects them — including in live autonomous workers that share the session
+registry. The same controls are available from the command line as
+`/skills block <name|all>` and `/skills unblock <name|all>`. Press `a` to add an
+ephemeral skill (name, description, instructions); it is registered immediately
+and exposed to the agent's `Skill` tool for the rest of the session.
 
 ### MCP servers
 

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/afnscbrl/Norma/skill"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestContextTabAndPersistence(t *testing.T) {
@@ -81,5 +83,77 @@ func TestLoadMCPConfigFile(t *testing.T) {
 	}
 	if srv.Command != "npx" || len(srv.Args) != 3 || srv.Env["A"] != "B" {
 		t.Fatalf("unexpected server: %+v", srv)
+	}
+}
+
+func TestSkillsTabBlocksSpecificAndAll(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	if err := h.skillHub.AddEphemeral("alpha", "first skill", "alpha instructions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.skillHub.AddEphemeral("beta", "second skill", "beta instructions"); err != nil {
+		t.Fatal(err)
+	}
+	m.setTab(tabSkills)
+	// Select beta and block it specifically.
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if !h.skillHub.Blocked("beta") || h.skillHub.Blocked("alpha") {
+		t.Fatalf("specific block state: alpha=%v beta=%v", h.skillHub.Blocked("alpha"), h.skillHub.Blocked("beta"))
+	}
+	if view := m.View(); !strings.Contains(view, "blocked") {
+		t.Fatalf("skills view missing blocked state:\n%s", view)
+	}
+	if strings.Contains(h.skillHub.Reminder(), "beta") {
+		t.Fatalf("blocked skill still in reminder: %q", h.skillHub.Reminder())
+	}
+	res, _ := h.skills.Tool().Call(context.Background(), []byte(`{"name":"beta"}`), nil)
+	if !res.IsError {
+		t.Fatal("blocked skill was invokable")
+	}
+	// Unblock beta, then block all.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if h.skillHub.Blocked("beta") {
+		t.Fatal("specific unblock failed")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("B")})
+	if !h.skillHub.BlockAllActive() || !h.skillHub.Blocked("alpha") || !h.skillHub.Blocked("beta") {
+		t.Fatal("block-all state incomplete")
+	}
+	if strings.Contains(h.skillHub.Reminder(), "alpha") || strings.Contains(h.skillHub.Hint(), "alpha") {
+		t.Fatal("block-all still exposes skills")
+	}
+	res, _ = h.skills.Tool().Call(context.Background(), []byte(`{"name":"alpha"}`), nil)
+	if !res.IsError {
+		t.Fatal("block-all did not block invocation")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("B")})
+	if h.skillHub.BlockAllActive() || h.skillHub.Blocked("alpha") || h.skillHub.Blocked("beta") {
+		t.Fatal("unblock-all did not clear all blocks")
+	}
+}
+
+func TestSkillsCommandBlocksSpecificAndAll(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	if err := h.skillHub.AddEphemeral("cmdskill", "command skill", "use it"); err != nil {
+		t.Fatal(err)
+	}
+	m.command("/skills block cmdskill")
+	if !h.skillHub.Blocked("cmdskill") {
+		t.Fatal("/skills block did not block the skill")
+	}
+	m.command("/skills unblock cmdskill")
+	if h.skillHub.Blocked("cmdskill") {
+		t.Fatal("/skills unblock did not unblock the skill")
+	}
+	m.command("/skills block all")
+	if !h.skillHub.BlockAllActive() {
+		t.Fatal("/skills block all did not activate")
+	}
+	m.command("/skills unblock all")
+	if h.skillHub.BlockAllActive() {
+		t.Fatal("/skills unblock all did not clear")
 	}
 }
