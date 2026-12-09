@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +228,99 @@ func TestTUIGraphExpandsResultsAndFacts(t *testing.T) {
 	}
 	if strings.Contains(view, resultMarker) || strings.Contains(view, factMarker) {
 		t.Fatalf("graph still expanded after e:\n%s", view)
+	}
+}
+
+func TestTUIFindingDetailsPopupAndScroll(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	if _, err := h.findings.add(Finding{
+		ID:          "f-detail",
+		Title:       "Detailed IDOR",
+		Severity:    "high",
+		Status:      "confirmed",
+		Confidence:  "high",
+		VulnClass:   "idor",
+		CWE:         "CWE-639",
+		Asset:       "app.test",
+		Endpoint:    "/api/users/2",
+		File:        "internal/users.go",
+		Line:        42,
+		Description: "A cross-tenant object reference allows reading another tenant's user.",
+		Impact:      "Sensitive user data disclosure.",
+		Evidence:    "Response contains the other tenant's user record.",
+		Request:     "GET /api/users/2",
+		Response:    "200 OK with another tenant's data",
+		Remediation: "Enforce tenant scope on object lookup.",
+		References:  []string{"https://example.test/idor"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.snapshot()
+	m.setTab(tabFindings)
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.modal == nil || m.modal.Kind != modalFindingDetail {
+		t.Fatalf("finding popup not opened: %+v", m.modal)
+	}
+	view := m.View()
+	for _, want := range []string{"Detailed IDOR", "CWE-639", "Description", "Evidence", "Request"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("finding popup missing %q:\n%s", want, view)
+		}
+	}
+	before := m.modal.modalScroll
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.modal == nil || m.modal.modalScroll <= before {
+		t.Fatalf("popup did not scroll: before=%d after=%+v", before, m.modal)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	view = m.View()
+	if !strings.Contains(view, "Remediation") {
+		t.Fatalf("scroll did not reach remediation:\n%s", view)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.modal != nil {
+		t.Fatal("esc did not close the finding popup")
+	}
+}
+
+func TestTUIPauseAndResumeSessionByID(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	// Persist a transcript so the session can be resumed.
+	for _, err := range h.sess.Prompt(context.Background(), "seed") {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := h.sessionID
+	m.command("/pause")
+	view := strings.Join([]string{m.chat[len(m.chat)-1].Text}, "")
+	if !strings.Contains(view, "idle") || !strings.Contains(view, id) {
+		t.Fatalf("pause message missing session id: %q", view)
+	}
+	m.command("/resume " + id)
+	if m.app == nil || m.app.sessionID != id {
+		t.Fatalf("resume did not load session %s", id)
+	}
+	if m.app == h {
+		t.Fatal("resume kept the old harness")
+	}
+	_ = m.app.Close()
+}
+
+func TestTUICodeReadCoverageTab(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	path := filepath.Join(h.cfg.WorkingDir, "a.go")
+	writeCoverageFile(t, path, 10)
+	h.coverage = newCoverageStore(h.cfg.WorkingDir)
+	h.coverage.RecordRead(path, 1, 5)
+	m.setTab(tabCodeRead)
+	view := m.View()
+	for _, want := range []string{"Code read coverage", "TOTAL", "50.0%", "a.go", "By folder", "By file"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("code read tab missing %q:\n%s", want, view)
+		}
 	}
 }

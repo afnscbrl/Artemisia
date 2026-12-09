@@ -21,6 +21,7 @@ files on disk:
   retests.jsonl             # retest verdicts
   endpoints.jsonl           # mapped endpoints
   inputs.jsonl              # mapped inputs + source-to-sink flow
+  coverage.jsonl            # Read-tool source coverage events
   orchestration.json        # planner/worker state (atomic tmp+rename)
   http/*.exchange.txt       # captured HTTP exchanges
   tool-output/              # spilled oversized tool output
@@ -159,8 +160,11 @@ path/command wrapper.
    re-dispatches it; accept (`ResolveIntent`) closes it as done. Both persist to
    `orchestration.json`; they act on the live run (there is no live loop after a
    run completes, so restart `/auto` with the same goal to resume).
-9. **Resume.** Re-running with the same goal resumes an unfinished
-   `orchestration.json`; interrupted workers are reset to pending.
+9. **Pause/resume.** `/pause` marks the live orchestration `paused` before the
+   UI cancels its context (`Orchestrator.Pause`); `/resume <session-id>` loads the
+   session and continues a paused or interrupted running goal. Re-running
+   `--auto` with the same goal also resumes an unfinished `orchestration.json`;
+   interrupted workers are reset to pending.
 
 ## 7. RSI (`rsi/`)
 

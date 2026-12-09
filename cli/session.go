@@ -41,6 +41,7 @@ type app struct {
 	mcpTools  []tool.CoreTool
 	findings  *findingStore
 	surface   *surfaceStore
+	coverage  *coverageStore
 	rsi       *rsiRuntime
 	policy    *guardrails.Policy
 	proxy     *guardrails.Proxy
@@ -52,9 +53,10 @@ type app struct {
 	context     string
 	contextPath string
 
-	orchMu      sync.Mutex
-	activeOrch  *orchestrator.Orchestrator
-	autoWorkers int
+	orchMu       sync.Mutex
+	activeOrch   *orchestrator.Orchestrator
+	pausePending bool
+	autoWorkers  int
 	// pendingSteer buffers operator messages typed before the orchestrator is
 	// attached (e.g. while the bootstrap recon worker runs). They are flushed
 	// into the orchestrator as soon as it attaches.
@@ -127,14 +129,36 @@ func (h *app) attachOrchestrator(o *orchestrator.Orchestrator) {
 	h.activeOrch = o
 	n := h.autoWorkers
 	pending := h.pendingSteer
+	pause := h.pausePending
 	h.pendingSteer = nil
+	h.pausePending = false
 	h.orchMu.Unlock()
+	if pause {
+		o.Pause()
+	}
 	if n >= 1 {
 		o.SetMaxWorkers(n)
 	}
 	for _, s := range pending {
 		o.Steer(s)
 	}
+}
+
+// PauseOrchestrator marks the live autonomous run as paused before the UI
+// cancels its context. The orchestration state is persisted as paused and can
+// be resumed by loading the same session id.
+func (h *app) PauseOrchestrator() bool {
+	if h == nil {
+		return false
+	}
+	h.orchMu.Lock()
+	o := h.activeOrch
+	h.orchMu.Unlock()
+	if o == nil {
+		return false
+	}
+	o.Pause()
+	return true
 }
 
 func (h *app) detachOrchestrator(o *orchestrator.Orchestrator) {
@@ -147,6 +171,7 @@ func (h *app) detachOrchestrator(o *orchestrator.Orchestrator) {
 	}
 	// Drop any leftover guidance so a later run does not inherit it.
 	h.pendingSteer = nil
+	h.pausePending = false
 	h.orchMu.Unlock()
 }
 
@@ -275,6 +300,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		endpointPath: filepath.Join(sessionDir, "endpoints.jsonl"),
 		inputPath:    filepath.Join(sessionDir, "inputs.jsonl"),
 	}
+	coverage := newCoverageStoreWithStore(cfg.WorkingDir, filepath.Join(sessionDir, "coverage.jsonl"))
 	rt := newRSIRuntime(cfg, sessionID, cfg.WorkingDir)
 
 	sandbox, err := guardrails.DetectSandbox(cfg.Sandbox)
@@ -349,6 +375,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 
 	for i := range tools {
 		tools[i] = guardrails.Wrap(tools[i], policy, sandbox)
+		tools[i] = wrapCoverageRead(tools[i], coverage)
 	}
 
 	contextPath := filepath.Join(sessionDir, "context.md")
@@ -404,7 +431,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 
 	return &app{
 		cfg: cfg, sess: sess, prov: prov, swapper: sp, skills: skills, skillHub: skillHub,
-		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, rsi: rt, policy: policy, proxy: proxy,
+		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, rsi: rt, policy: policy, proxy: proxy,
 		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
 		context: ctxText, contextPath: contextPath,
 		autoWorkers: normalizedWorkers(cfg.AutoWorkers),

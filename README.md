@@ -61,7 +61,8 @@ export ANTHROPIC_API_KEY=...          # provider defaults to anthropic
 ```
 
 On first run, include the authorized scope in your message. Ctrl-C interrupts the
-running turn; Ctrl-D exits.
+running turn; q exits from the non-Chat tabs and prints the active session id;
+Ctrl-D exits the plain REPL.
 
 ```bash
 ./artemisia --provider openai --model gpt-4o
@@ -69,7 +70,12 @@ running turn; Ctrl-D exits.
 ./artemisia --read-only --dir ./target-source          # audit only, no target writes/shell
 ./artemisia -p "map the auth endpoints of ./src" --yes  # one-shot, non-interactive
 ./artemisia --resume <session-id>
+./artemisia --session <session-id>       # resumes if the transcript exists
 ```
+
+`--session <id>` uses that id for a new session, or resumes it when the
+transcript already exists. `--resume <id>` remains the explicit resume form; the
+TUI also prints the active id on exit so it can be passed back to either flag.
 
 ## What it can do
 
@@ -82,7 +88,7 @@ running turn; Ctrl-D exits.
 | Findings | `RecordFinding` / `ListFindings` → JSONL store + one Markdown report per finding |
 | RSI | `SearchLessons` (relevant lessons for the current intent) / `ListLessons` → evidence-gated memory |
 | Surface mapping | `RecordEndpoint` / `RecordInput` (direct + indirect, source-to-sink flow) → Endpoints and Inputs tabs |
-| Sessions | JSONL transcript + resume, `/sessions`, `/resume` |
+| Sessions | JSONL transcript + resume; `/sessions`, `/session`, `/pause`, `/resume <id>` |
 
 ## Tabbed TUI
 
@@ -99,11 +105,12 @@ The same agent loop is observed through tabs:
 | **Graph** | goal → intents → findings/facts tree with a severity bar; `r`/`f` expand results/facts, `e` toggles both |
 | **Endpoints** | every mapped endpoint: method, asset, path, auth, params and source location |
 | **Inputs** | direct and indirect inputs; select one and press `Enter` to open its source-to-sink flow |
-| **Findings** | vulnerabilities by severity/status, with location and endpoint |
+| **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup |
 | **Guardrails** | sandbox, noise, egress proxy/scope, writable/read roots (editable) |
 | **Skills** | loaded skills, blocked state, session usage and operator-added ephemeral skills; `↑/↓` select, `b` block/unblock selected, `B` block/unblock all, `a` add |
 | **MCP** | configured Model Context Protocol servers, load status and exposed tool counts |
 | **RSI** | lessons, support, status and store path |
+| **Code Read** | percentage of source lines read by the Read tool: total, by folder and by file |
 | **Activity** | tool/planner/RSI event log, newest first |
 
 Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scroll,
@@ -113,13 +120,27 @@ updates live. Other commands: `/chat <prompt>` (parallel main-agent turn),
 `/model [id]` and `/provider [name]` (switch the model or the access profile
 in-place — the live session and workers pick it up on the next call),
 `/context`, `/endpoints`, `/inputs`, `/skills`, `/mcp`, `/findings`, `/rsi`,
-`/policy`, `/agents`, `/graph`, `/activity`, `/ask`, `/resolve`, `/yes`,
-`/clear`, `/help`.
+`/policy`, `/agents`, `/graph`, `/activity`, `/ask`, `/resolve`, `/coverage`,
+`/session`, `/sessions`, `/pause`, `/resume <session-id>`, `/yes`, `/clear`,
+`/help`.
+
+The **Code Read** tab tracks successful `Read` tool calls on source files
+(including offset/limit ranges) and reports line coverage for the whole tree,
+each folder and each file. Coverage events are persisted per session
+(`coverage.jsonl`) and survive resume. Reads performed through Grep or Bash are
+not counted; use the tab to identify unreviewed source before calling an audit
+complete.
 
 `/provider` lists the switchable profiles (built-ins `opencode` and `codex`, plus
 any `providers` configured in `artemisia.json`). `/model <id>` changes the model
 under the current access. Both rebuild the provider against the current
 credentials and swap it in without restarting the session.
+
+`/pause` cancels the active turn; for an autonomous run it marks
+`orchestration.json` as paused and prints the session id. `/resume <id>` reloads
+that session and, when a paused (or interrupted running) orchestration is found,
+continues its goal. `/sessions` lists the saved ids and `/session` shows the
+current id and artifact paths.
 
 ```bash
 ./artemisia                      # TUI on an interactive terminal
@@ -189,7 +210,9 @@ graph server.
 - **Safety:** autonomous workers cannot share the interactive approval prompt.
   Use `--yes` (bypass) or `--read-only` (plan mode).
 - **Resume:** rerunning `--auto` with the same goal resumes an unfinished
-  `orchestration.json`; interrupted workers are reset to pending.
+  `orchestration.json`; interrupted workers are reset to pending. In the TUI,
+  `/pause` marks the live run paused and `/resume <session-id>` reloads and
+  continues it (or use `--resume <id> --auto --goal <goal>` on the command line).
 
 ## Configuration
 
@@ -205,7 +228,8 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 | Target proxy | `--proxy` | `ARTEMISIA_PROXY` |
 | Target proxy CA | `--proxy-ca` | `ARTEMISIA_PROXY_CA` |
 | Model proxy | `--llm-proxy` | `ARTEMISIA_LLM_PROXY` |
-| Sessions | `--sessions` | `ARTEMISIA_SESSIONS_DIR` |
+| Sessions directory | `--sessions` | `ARTEMISIA_SESSIONS_DIR` |
+| Resume session | `--session <id>` / `--resume <id>` | — |
 | Findings reports | `--findings-dir` | `ARTEMISIA_FINDINGS_DIR` |
 | Application context | `--context` / `--context-file` | `ARTEMISIA_CONTEXT` / `ARTEMISIA_CONTEXT_FILE` |
 | MCP servers | `--mcp-config` | `ARTEMISIA_MCP_CONFIG` |

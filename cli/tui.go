@@ -38,10 +38,11 @@ const (
 	tabActivity
 	tabAsk
 	tabResolve
+	tabCodeRead
 	tabCount
 )
 
-var tabNames = []string{"Chat", "Context", "Agents", "Graph", "Endpoints", "Inputs", "Findings", "Guardrails", "Skills", "MCP", "RSI", "Activity", "Ask", "Resolve"}
+var tabNames = []string{"Chat", "Context", "Agents", "Graph", "Endpoints", "Inputs", "Findings", "Guardrails", "Skills", "MCP", "RSI", "Activity", "Ask", "Resolve", "Code Read"}
 
 // ---- bridge -----------------------------------------------------------------
 
@@ -221,6 +222,7 @@ const (
 	modalContextEdit
 	modalSkillAdd
 	modalInputFlow
+	modalFindingDetail
 	modalConfirmAuto
 )
 
@@ -247,6 +249,9 @@ type modalState struct {
 
 	InputDetail *Input
 
+	FindingDetail *Finding
+	modalScroll   int
+
 	Question       tool.Question
 	RespPermission chan permission.Decision
 	RespAnswer     chan tool.Answer
@@ -272,10 +277,11 @@ type tuiModel struct {
 	agentOrder []string
 	planner    agentRow
 
-	findings []Finding
-	lessons  []rsi.Lesson
-	orch     orchestrator.State
-	hasOrch  bool
+	findings      []Finding
+	findingCursor int
+	lessons       []rsi.Lesson
+	orch          orchestrator.State
+	hasOrch       bool
 
 	// Graph tab expansion: long intent results and facts can be shown in full.
 	graphResultsExpanded bool
@@ -637,6 +643,37 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.active == tabFindings {
+		items := m.findingsList()
+		switch key {
+		case "up", "k":
+			if m.findingCursor > 0 {
+				m.findingCursor--
+			}
+			m.refreshViewport()
+			return m, nil
+		case "down", "j":
+			if m.findingCursor < len(items)-1 {
+				m.findingCursor++
+			}
+			m.refreshViewport()
+			return m, nil
+		case "enter":
+			if len(items) > 0 {
+				if m.findingCursor >= len(items) {
+					m.findingCursor = len(items) - 1
+				}
+				if m.findingCursor < 0 {
+					m.findingCursor = 0
+				}
+				f := items[m.findingCursor]
+				m.modal = &modalState{Kind: modalFindingDetail, Title: "Finding details", FindingDetail: &f}
+				m.refreshViewport()
+			}
+			return m, nil
+		}
+	}
+
 	if m.active == tabSkills {
 		skills := m.app.skillHub.List()
 		switch key {
@@ -919,6 +956,24 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "esc", "enter", "q":
 			m.modal = nil
 		}
+	case modalFindingDetail:
+		switch key {
+		case "esc", "enter", "q":
+			m.modal = nil
+		case "up", "k":
+			if md.modalScroll > 0 {
+				md.modalScroll--
+			}
+		case "down", "j":
+			md.modalScroll++
+		case "pgup":
+			md.modalScroll -= maxInt(1, m.height/2)
+			if md.modalScroll < 0 {
+				md.modalScroll = 0
+			}
+		case "pgdown":
+			md.modalScroll += maxInt(1, m.height/2)
+		}
 	case modalConfirmAuto:
 		switch key {
 		case "y", "enter":
@@ -1074,7 +1129,7 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.shutdown()
 		return tea.Quit
 	case cmd == "/help":
-		m.appendChat("system", "commands: /auto <goal>, /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /yes, /clear, /quit")
+		m.appendChat("system", "commands: /auto <goal>, /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /coverage, /session, /sessions, /pause, /resume <session-id>, /yes, /clear, /quit")
 		m.setTab(tabChat)
 	case cmd == "/auto":
 		goal := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
@@ -1137,6 +1192,17 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.setTab(tabAsk)
 	case cmd == "/resolve":
 		m.setTab(tabResolve)
+	case cmd == "/coverage" || cmd == "/coderead":
+		m.setTab(tabCodeRead)
+	case cmd == "/session":
+		m.sessionInfo()
+	case cmd == "/sessions":
+		m.listSessions()
+	case cmd == "/pause":
+		m.pauseSession()
+	case cmd == "/resume":
+		arg := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+		m.resumeSession(arg)
 	case cmd == "/yes":
 		m.autoApprove = !m.autoApprove
 		m.appendChat("system", fmt.Sprintf("auto-approve workers: %v", m.autoApprove))
@@ -1411,7 +1477,7 @@ func (m *tuiModel) handleOrchEvent(ev orchestrator.Event) {
 		add("worker: " + ev.Message)
 	case "rsi":
 		add("rsi: " + ev.Message)
-	case "done", "blocked", "failed":
+	case "done", "blocked", "failed", "paused":
 		m.planner.Status = ev.Kind
 		m.planner.Updated = time.Now()
 		m.autoChat("auto " + ev.Kind + ": " + ev.Message)
@@ -1517,6 +1583,8 @@ func (m *tuiModel) refreshViewport() {
 		content = m.renderAsk()
 	case tabResolve:
 		content = m.renderResolve()
+	case tabCodeRead:
+		content = m.renderCodeRead()
 	}
 	m.viewport.SetContent(content)
 	if m.active == tabChat {

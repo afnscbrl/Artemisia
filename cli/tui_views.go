@@ -319,20 +319,39 @@ func expandedLabel(v bool) string {
 	return "collapsed"
 }
 
+func (m *tuiModel) findingsList() []Finding {
+	items := append([]Finding(nil), m.findings...)
+	sortFindings(items)
+	return items
+}
+
 func (m *tuiModel) renderFindings() string {
 	var b strings.Builder
-	sortFindings(m.findings)
-	b.WriteString(stHeading.Render("Vulnerabilities") + "  " + severityBar(m.findings) + "\n\n")
-	if len(m.findings) == 0 {
+	items := m.findingsList()
+	b.WriteString(stHeading.Render("Vulnerabilities") + "  " + severityBar(items) + "\n\n")
+	if len(items) == 0 {
 		return b.String() + stMuted.Render("No findings yet. The RecordFinding tool writes them here.")
+	}
+	cursor := m.findingCursor
+	if cursor >= len(items) {
+		cursor = len(items) - 1
+	}
+	if cursor < 0 {
+		cursor = 0
 	}
 	b.WriteString(fmt.Sprintf("%-9s %-15s %-9s %-38s %-30s %s\n", "SEVERITY", "STATUS", "INTENT", "TITLE", "LOCATION", "ENDPOINT"))
 	b.WriteString(stMuted.Render(strings.Repeat("─", maxInt(20, m.viewport.Width-2))) + "\n")
-	for _, f := range m.findings {
-		fmt.Fprintf(&b, "%-9s %-15s %-9s %-38s %-30s %s\n",
+	for i, f := range items {
+		line := fmt.Sprintf("%-9s %-15s %-9s %-38s %-30s %s",
 			sevStyle(f.Severity).Render(strings.ToUpper(f.Severity)),
 			truncate(f.Status, 15), truncate(f.IntentID, 9), truncate(f.Title, 38), truncate(findingLocation(f), 30), truncate(f.Endpoint, 40))
+		if i == cursor {
+			b.WriteString(stAccent.Render("› ") + stAccent.Render(line) + "\n")
+		} else {
+			b.WriteString("  " + line + "\n")
+		}
 	}
+	b.WriteString("\n" + stMuted.Render("↑/↓: select · enter: view details"))
 	return b.String()
 }
 
@@ -559,12 +578,98 @@ func (m *tuiModel) renderModal() string {
 	case modalInputFlow:
 		b.WriteString(m.renderInputFlow(md.InputDetail))
 		b.WriteString("\n\n" + stMuted.Render("esc/enter: close"))
+	case modalFindingDetail:
+		b.WriteString(m.renderFindingDetail(md.FindingDetail, md.modalScroll, width))
+		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · esc/enter: close"))
 	case modalConfirmAuto:
 		b.WriteString(wrapText(md.Body, width-8) + "\n\n")
 		fmt.Fprintf(&b, "%s %s\n\n", stMuted.Render("goal:"), truncate(md.Goal, width-12))
 		b.WriteString("[y] run autonomously   [n] cancel")
 	}
 	return stBox.Width(width).Render(b.String())
+}
+
+func (m *tuiModel) renderFindingDetail(f *Finding, scroll, width int) string {
+	if f == nil {
+		return ""
+	}
+	lines := findingDetailLines(*f, maxInt(20, width-8))
+	visible := maxInt(5, m.height-16)
+	if len(lines) > visible {
+		maxScroll := len(lines) - visible
+		if scroll > maxScroll {
+			scroll = maxScroll
+		}
+	}
+	if scroll < 0 {
+		scroll = 0
+	}
+	end := scroll + visible
+	if end > len(lines) {
+		end = len(lines)
+	}
+	if scroll > len(lines) {
+		scroll = len(lines)
+	}
+	out := strings.Join(lines[scroll:end], "\n")
+	if len(lines) > visible {
+		out += fmt.Sprintf("\n\n%s", stMuted.Render(fmt.Sprintf("lines %d-%d of %d", scroll+1, end, len(lines))))
+	}
+	return out
+}
+
+func findingDetailLines(f Finding, width int) []string {
+	var lines []string
+	add := func(s string) {
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		lines = append(lines, strings.Split(wrapText(s, width), "\n")...)
+	}
+	title := fmt.Sprintf("[%s] %s", strings.ToUpper(orDefault(f.Severity, "info")), orDefault(f.Title, "Untitled finding"))
+	lines = append(lines, strings.Split(wrapText(title, width), "\n")...)
+	add(fmt.Sprintf("ID: %s · Status: %s · Confidence: %s", f.ID, orDefault(f.Status, "confirmed"), orDefault(f.Confidence, "medium")))
+	add(fmt.Sprintf("Class: %s · CWE: %s", orNone(f.VulnClass), orNone(f.CWE)))
+	if f.IntentID != "" {
+		add("Intent: " + f.IntentID)
+	}
+	add(fmt.Sprintf("Location: %s", findingLocation(f)))
+	if f.Asset != "" || f.Endpoint != "" {
+		add(fmt.Sprintf("Asset: %s · Endpoint: %s", orNone(f.Asset), orNone(f.Endpoint)))
+	}
+	add(fmt.Sprintf("Created: %s · Updated: %s", orNone(f.CreatedAt), orNone(f.UpdatedAt)))
+	if s := strings.TrimSpace(f.Description); s != "" {
+		add("\nDescription:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Impact); s != "" {
+		add("\nImpact:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Evidence); s != "" {
+		add("\nEvidence:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Request); s != "" {
+		add("\nRequest:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Response); s != "" {
+		add("\nResponse:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Remediation); s != "" {
+		add("\nRemediation:\n" + s)
+	}
+	if s := strings.TrimSpace(f.Notes); s != "" {
+		add("\nStatus note:\n" + s)
+	}
+	if len(f.References) > 0 {
+		var refs strings.Builder
+		refs.WriteString("\nReferences:\n")
+		for _, ref := range f.References {
+			if strings.TrimSpace(ref) != "" {
+				fmt.Fprintf(&refs, "- %s\n", ref)
+			}
+		}
+		add(refs.String())
+	}
+	return lines
 }
 
 func (m *tuiModel) findingsForIntent(intentID string) []Finding {
@@ -620,7 +725,7 @@ func statusStyle(status string) lipgloss.Style {
 	switch strings.ToLower(status) {
 	case "done", "completed", "ready", "adopted":
 		return stOK
-	case "running", "planning", "planned", "resumed":
+	case "running", "planning", "planned", "resumed", "paused":
 		return stWarn
 	case "blocked", "failed", "retired", "error":
 		return stError

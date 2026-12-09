@@ -121,6 +121,7 @@ type Options struct {
 const (
 	StatusPending = "pending"
 	StatusRunning = "running"
+	StatusPaused  = "paused"
 	StatusDone    = "done"
 	StatusBlocked = "blocked"
 	StatusFailed  = "failed"
@@ -147,6 +148,18 @@ type Orchestrator struct {
 
 	workerLimit atomic.Int32
 	workerWake  chan struct{}
+	// pauseRequested is set by Pause before the caller cancels the run context;
+	// Run then records StatusPaused instead of a generic cancellation.
+	pauseRequested atomic.Bool
+}
+
+// Pause asks the run to stop at the next cancellation point. The caller must
+// cancel the Run context after calling Pause; the state is persisted as paused
+// and can be resumed by constructing a new Orchestrator with Resume=true.
+func (o *Orchestrator) Pause() {
+	if o != nil {
+		o.pauseRequested.Store(true)
+	}
 }
 
 // New creates (or resumes) an orchestrator. A matching unfinished state is
@@ -173,7 +186,7 @@ func New(opts Options) (*Orchestrator, error) {
 	o := &Orchestrator{opts: opts, workerWake: make(chan struct{}, 1)}
 	o.workerLimit.Store(int32(opts.MaxWorkers))
 	if opts.Resume {
-		if st, err := loadState(o.statePath()); err == nil && st != nil && st.Goal == opts.Goal && (st.Status == StatusRunning || st.Status == StatusBlocked) {
+		if st, err := loadState(o.statePath()); err == nil && st != nil && st.Goal == opts.Goal && (st.Status == StatusRunning || st.Status == StatusBlocked || st.Status == StatusPaused) {
 			for i := range st.Intents {
 				if st.Intents[i].Status == StatusRunning {
 					st.Intents[i].Status = StatusPending
@@ -495,7 +508,7 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 			return o.State(), nil
 		}
 		if ctx.Err() != nil {
-			return o.finish(StatusBlocked, "canceled: "+ctx.Err().Error())
+			return o.finishCanceled(ctx)
 		}
 
 		// Before starting a new planning round, finish any intents still pending
@@ -504,7 +517,7 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 		// left running behind the next plan.
 		o.runPending(ctx)
 		if ctx.Err() != nil {
-			return o.finish(StatusBlocked, "canceled: "+ctx.Err().Error())
+			return o.finishCanceled(ctx)
 		}
 
 		if round >= maxRounds {
@@ -526,6 +539,9 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 
 		resp, err := o.plan(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return o.finishCanceled(ctx)
+			}
 			o.emit(Event{Kind: "error", Message: "planner: " + err.Error()})
 			return o.finish(StatusFailed, "planner: "+err.Error())
 		}
@@ -573,6 +589,13 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 			}
 		}
 	}
+}
+
+func (o *Orchestrator) finishCanceled(ctx context.Context) (State, error) {
+	if o.pauseRequested.Load() {
+		return o.finish(StatusPaused, "paused by operator")
+	}
+	return o.finish(StatusBlocked, "canceled: "+ctx.Err().Error())
 }
 
 func (o *Orchestrator) finish(status, reason string) (State, error) {

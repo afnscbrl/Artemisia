@@ -2,8 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/afnscbrl/Artemisia/orchestrator"
+	"github.com/afnscbrl/Norma/llm"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 )
@@ -219,4 +224,129 @@ func (m *tuiModel) submitSkillForm(md *modalState) {
 	m.modal = nil
 	m.appendActivity("skill added: " + name)
 	m.refreshViewport()
+}
+
+func (m *tuiModel) sessionInfo() {
+	m.appendChat("system", fmt.Sprintf("session: %s · artifacts: %s · transcript: %s",
+		m.app.sessionID, m.app.dir, filepath.Join(m.app.cfg.SessionsDir, m.app.sessionID+".jsonl")))
+	m.refreshViewport()
+}
+
+func (m *tuiModel) listSessions() {
+	entries, err := os.ReadDir(m.app.cfg.SessionsDir)
+	if err != nil {
+		m.appendChat("system", "sessions: "+err.Error())
+		return
+	}
+	type sessionEntry struct {
+		id   string
+		when int64
+	}
+	var items []sessionEntry
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, sessionEntry{
+			id:   strings.TrimSuffix(e.Name(), ".jsonl"),
+			when: info.ModTime().UnixNano(),
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].when > items[j].when })
+	if len(items) == 0 {
+		m.appendChat("system", "No sessions yet.")
+		return
+	}
+	m.appendChat("system", "sessions (newest first):")
+	for _, it := range items {
+		m.appendChat("system", "  "+it.id)
+	}
+	m.refreshViewport()
+}
+
+func (m *tuiModel) pauseSession() {
+	paused := false
+	if m.autoRunning {
+		m.app.PauseOrchestrator()
+		paused = true
+	}
+	if m.running && m.cancel != nil {
+		m.cancel()
+		paused = true
+	}
+	if m.chatRunning && m.chatCancel != nil {
+		m.chatCancel()
+		paused = true
+	}
+	id := m.app.sessionID
+	if paused {
+		m.appendChat("system", "session pause requested: "+id+" · resume with /resume "+id)
+	} else {
+		m.appendChat("system", "session is idle: "+id+" · resume later with /resume "+id)
+	}
+	m.appendActivity("session pause: " + id)
+	m.refreshViewport()
+}
+
+func (m *tuiModel) resumeSession(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		m.appendChat("system", "usage: /resume <session-id> (use /sessions to list ids)")
+		m.refreshViewport()
+		return
+	}
+	if m.running || m.autoRunning || m.chatRunning {
+		m.appendChat("system", "finish or pause the current run before resuming another session")
+		m.refreshViewport()
+		return
+	}
+	next, err := newHarness(m.app.cfg, "", id, m.bridge.callbacks())
+	if err != nil {
+		m.appendChat("system", "resume: "+err.Error())
+		m.refreshViewport()
+		return
+	}
+	old := m.app
+	m.app = next
+	_ = old.Close()
+
+	m.chat = nil
+	m.streaming = false
+	m.activity = nil
+	m.agents = map[string]*agentRow{}
+	m.agentOrder = nil
+	m.planner = agentRow{ID: "planner", Status: "idle"}
+	m.findings = nil
+	m.lessons = nil
+	m.endpoints = nil
+	m.inputs = nil
+	m.asks = nil
+	m.hasOrch = false
+	m.orch = orchestrator.State{}
+	m.inputCursor = 0
+	m.findingCursor = 0
+	m.askCursor = 0
+	m.resolveCursor = 0
+	m.skillCursor = 0
+	m.graphResultsExpanded = false
+	m.graphFactsExpanded = false
+	m.modal = nil
+	m.usage = llm.Usage{}
+	m.status = "ready"
+	m.cancel = nil
+	m.chatCancel = nil
+	m.input.SetValue("")
+	m.appendChat("system", "resumed session: "+id)
+	m.appendActivity("session resumed: " + id)
+	m.snapshot()
+	m.setTab(tabChat)
+	if m.hasOrch && strings.TrimSpace(m.orch.Goal) != "" &&
+		(m.orch.Status == orchestrator.StatusPaused || m.orch.Status == orchestrator.StatusRunning) {
+		m.appendChat("system", "paused autonomous run found; resuming: "+m.orch.Goal)
+		m.requestAuto(m.orch.Goal)
+	}
 }

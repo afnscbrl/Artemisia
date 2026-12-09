@@ -50,7 +50,7 @@ Flags:
 	contextText := fs.String("context", "", "application context: what the target is, its business flows and objectives (shown in the Context tab and used by the planner)")
 	contextFile := fs.String("context-file", "", "read application context from this Markdown file")
 	mcpConfig := fs.String("mcp-config", "", "MCP servers JSON file ({\"mcpServers\":{...}})")
-	sessionID := fs.String("session", "", "use this session id instead of generating one")
+	sessionID := fs.String("session", "", "session id to use; an existing session is resumed")
 	resumeID := fs.String("resume", "", "resume a saved session id")
 	proxy := fs.String("proxy", "", "HTTP(S) proxy for target requests (WebFetch and Bash env)")
 	proxyCA := fs.String("proxy-ca", "", "PEM CA bundle for an intercepting target proxy (also exported to Bash tools)")
@@ -277,6 +277,13 @@ Flags:
 		fmt.Fprintln(os.Stderr, "sessions dir:", err)
 		return 1
 	}
+	// --session <id> resumes when that id already has a transcript; otherwise it
+	// creates/uses the id as before. --resume remains the explicit resume flag.
+	if set["session"] && strings.TrimSpace(*sessionID) != "" && strings.TrimSpace(*resumeID) == "" {
+		if resumableSession(cfg.SessionsDir, strings.TrimSpace(*sessionID)) {
+			*resumeID = strings.TrimSpace(*sessionID)
+		}
+	}
 
 	if set["codex-login"] && *codexLoginFlag {
 		if err := codexLogin(context.Background(), cfg.CodexAuth, cfg.LLMProxy); err != nil {
@@ -319,10 +326,19 @@ Flags:
 			startupPrompt = *prompt
 		}
 		model := newTUIModel(h, bridge, version, startupPrompt, startupGoal)
-		if _, err := tea.NewProgram(model, tea.WithAltScreen()).Run(); err != nil {
+		final, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
+		if err != nil {
 			bridge.close()
 			fmt.Fprintln(os.Stderr, "artemisia tui:", err)
 			return 1
+		}
+		active := h
+		if fm, ok := final.(*tuiModel); ok && fm.app != nil {
+			active = fm.app
+		}
+		fmt.Fprintf(os.Stdout, "session: %s\n", active.sessionID)
+		if active != h {
+			_ = active.Close()
 		}
 		bridge.close()
 		return 0
@@ -372,6 +388,14 @@ func printHarnessBanner(cfg Config, version string) {
   provider=%s model=%s dir=%s
   sessions=%s · rsi=%s · sandbox=%s · noise=%s · no database
 `, version, cfg.Provider, cfg.Model, cfg.WorkingDir, cfg.SessionsDir, cfg.RSIMode, cfg.Sandbox, cfg.Noise)
+}
+
+func resumableSession(dir, id string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(id) == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, id+".jsonl"))
+	return err == nil
 }
 
 func stdoutIsTTY() bool {

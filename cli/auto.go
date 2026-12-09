@@ -125,6 +125,7 @@ func (h *app) workerTools(intentID string, policy *guardrails.Policy) []tool.Cor
 	}
 	for i := range tools {
 		tools[i] = guardrails.Wrap(tools[i], policy, h.sandbox)
+		tools[i] = wrapCoverageRead(tools[i], h.coverage)
 	}
 	return tools
 }
@@ -323,7 +324,7 @@ func (h *app) reconTools(policy *guardrails.Policy) []tool.CoreTool {
 	for _, t := range tool.DefaultTools() {
 		switch t.Name() {
 		case "Read", "LS", "Glob", "Grep":
-			out = append(out, guardrails.Wrap(t, policy, h.sandbox))
+			out = append(out, wrapCoverageRead(guardrails.Wrap(t, policy, h.sandbox), h.coverage))
 		}
 	}
 	out = append(out, newRecordContextTool(h))
