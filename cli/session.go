@@ -283,7 +283,14 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 	sessionDir := filepath.Join(cfg.SessionsDir, sessionID)
 	reportDir := strings.TrimSpace(cfg.FindingsDir)
 	if reportDir == "" {
-		reportDir = filepath.Join(cfg.WorkingDir, "findings")
+		// Keep harness artifacts inside <working dir>/artemisia/ so the target
+		// repository is not polluted.
+		reportDir = defaultFindingsDir(cfg.WorkingDir)
+		if !isReadOnlyPermission(cfg.Permission) {
+			if err := ensureArtifactsDir(cfg.WorkingDir); err != nil {
+				log.Printf("[artifacts] %v", err)
+			}
+		}
 	}
 	if isReadOnlyPermission(cfg.Permission) {
 		// A read-only engagement must not write into the target tree. Keep the

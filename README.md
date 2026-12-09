@@ -286,7 +286,10 @@ Every session writes:
 Every finding recorded with `RecordFinding` must include the **file and line**
 where the vulnerability was found (`file` + `line`). As soon as the finding is
 created, a Markdown report is written to the findings directory (default
-`<working dir>/findings/`, override with `--findings-dir`). The same file is
+`<working dir>/artemisia/findings/`, override with `--findings-dir`). The
+`<working dir>/artemisia/` folder is created automatically and contains a
+self-ignoring `.gitignore`, so Artemisia's artifacts never pollute the target
+repository's git status. The same file is
 rewritten automatically when the finding is revalidated with `RetestFinding`
 (verdict history appended) or its disposition changes with
 `UpdateFindingStatus`, so the report always reflects the latest state. In

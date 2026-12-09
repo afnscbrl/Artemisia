@@ -431,7 +431,7 @@ func newWorkerRecordFindingTool(store *findingStore, rt *rsiRuntime, intentID st
 func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID string, worker bool) tool.CoreTool {
 	return tool.Build(tool.Spec{
 		Name:        "RecordFinding",
-		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory. Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence (request/response, payload) that proves it.",
+		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory (default: <working dir>/artemisia/findings). Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence (request/response, payload) that proves it.",
 		Prompt:      "Provide a short title, severity (info|low|medium|high|critical), confidence (low|medium|high), the affected asset/endpoint, the source file and line that contain the vulnerability, and evidence. Status defaults to confirmed; use false_positive/duplicate/ignored/risk_accepted when the issue did not hold. Severity should reflect demonstrated impact, not speculation. The report is regenerated automatically when the finding is revalidated with RetestFinding or UpdateFindingStatus.",
 		Schema: map[string]any{
 			"type": "object",

@@ -32,6 +32,12 @@ files on disk:
 RSI lessons live outside the session at `~/.artemisia/lessons.jsonl` and are
 global by default; `--rsi-scope` isolates a run.
 
+Anything the harness writes inside the target tree is grouped under
+`<working dir>/artemisia/` (per-finding Markdown reports in
+`artemisia/findings/`). The folder ships a self-ignoring `.gitignore` (`*`), so
+the target repository's git status stays clean; `--findings-dir` overrides the
+location and `--read-only` keeps reports in `<session>/reports/` instead.
+
 ## 2. Package map
 
 | Package | Responsibility |

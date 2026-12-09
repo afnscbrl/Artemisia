@@ -46,7 +46,7 @@ Flags:
 	workDir := fs.String("dir", "", "working directory for tools (default: current directory)")
 	sessionsDir := fs.String("sessions", "", "session/artifact directory (default: ~/.artemisia/sessions)")
 	skillsDir := fs.String("skills", "", "skills directory (default: skills/ next to the executable)")
-	findingsDir := fs.String("findings-dir", "", "directory for per-finding Markdown reports (default: <dir>/findings)")
+	findingsDir := fs.String("findings-dir", "", "directory for per-finding Markdown reports (default: <dir>/artemisia/findings)")
 	contextText := fs.String("context", "", "application context: what the target is, its business flows and objectives (shown in the Context tab and used by the planner)")
 	contextFile := fs.String("context-file", "", "read application context from this Markdown file")
 	mcpConfig := fs.String("mcp-config", "", "MCP servers JSON file ({\"mcpServers\":{...}})")
@@ -268,7 +268,15 @@ Flags:
 		cfg.WorkingDir = abs
 	}
 	if strings.TrimSpace(cfg.FindingsDir) == "" {
-		cfg.FindingsDir = filepath.Join(cfg.WorkingDir, "findings")
+		// Default artifacts live in <working dir>/artemisia/ so the target
+		// repository is not polluted. Create the folder up front and keep it
+		// invisible to git with a self-ignoring .gitignore.
+		cfg.FindingsDir = defaultFindingsDir(cfg.WorkingDir)
+		if !isReadOnlyPermission(cfg.Permission) {
+			if err := ensureArtifactsDir(cfg.WorkingDir); err != nil {
+				fmt.Fprintf(os.Stderr, "artemisia: artifacts dir: %v\n", err)
+			}
+		}
 	}
 	if abs, err := filepath.Abs(cfg.FindingsDir); err == nil {
 		cfg.FindingsDir = abs

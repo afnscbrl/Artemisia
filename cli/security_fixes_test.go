@@ -105,8 +105,11 @@ func TestReadOnlyReportsStayOutOfTarget(t *testing.T) {
 	if !strings.HasPrefix(report, h.dir+string(filepath.Separator)) {
 		t.Fatalf("report escaped the session dir: %s", report)
 	}
-	if strings.HasPrefix(report, filepath.Join(dir, "findings")) {
+	if strings.HasPrefix(report, filepath.Join(dir, "artemisia")) {
 		t.Fatalf("read-only report was written inside the target tree: %s", report)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "artemisia")); !os.IsNotExist(err) {
+		t.Fatalf("read-only run created the artifacts folder in the target tree: %v", err)
 	}
 	if info, err := os.Stat(report); err != nil {
 		t.Fatalf("report missing: %v", err)

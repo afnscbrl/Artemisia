@@ -85,7 +85,7 @@ func TestHarnessRecordsFindingWithoutDatabase(t *testing.T) {
 		t.Fatalf("finding lost file:line: %+v", items[0])
 	}
 
-	reportPath := filepath.Join(dir, "findings", findingReportName(items[0]))
+	reportPath := filepath.Join(dir, "artemisia", "findings", findingReportName(items[0]))
 	report, err := os.ReadFile(reportPath)
 	if err != nil {
 		t.Fatalf("per-finding report: %v", err)
@@ -95,6 +95,9 @@ func TestHarnessRecordsFindingWithoutDatabase(t *testing.T) {
 	}
 	if !strings.Contains(string(report), "IDOR on /api/users") {
 		t.Fatalf("report missing title:\n%s", report)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "artemisia", ".gitignore")); err != nil {
+		t.Fatalf("artifacts folder is not git-ignored: %v", err)
 	}
 
 	transcriptPath := filepath.Join(dir, "test-session.jsonl")
