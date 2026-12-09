@@ -1,0 +1,206 @@
+# Artemisia architecture (code-level companion)
+
+This document describes the harness that is actually in this tree: a
+database-free, terminal-first offensive AppSec agent for authorized web and
+mobile testing. There is **no** PostgreSQL, HTTP server, web frontend, Docker
+image or MITM traffic proxy here. (Older documents that mention those describe the
+removed server product; see [`docs/README.md`](README.md).)
+
+## 1. One process, no database
+
+`cmd/artemisia/main.go` calls `cli.Run` (`cli/run.go`), which parses flags,
+resolves `Config` (`cli/config.go`), builds one session and then drives a TUI, a
+line REPL, a single prompt, or the autonomous loop. All state is append-only
+files on disk:
+
+```
+<session>/                  # ~/.artemisia/sessions/<id> by default
+  <id>.jsonl                # conversation transcript (resumable)
+  context.md                # application context (Context tab)
+  findings.jsonl            # findings (folded last-write-wins by id)
+  retests.jsonl             # retest verdicts
+  endpoints.jsonl           # mapped endpoints
+  inputs.jsonl              # mapped inputs + source-to-sink flow
+  orchestration.json        # planner/worker state (atomic tmp+rename)
+  http/*.exchange.txt       # captured HTTP exchanges
+  tool-output/              # spilled oversized tool output
+  auto/<intent>/...         # per-worker artifacts
+  sandbox/{home,tmp}/       # sandbox-owned HOME/TMPDIR
+```
+
+RSI lessons live outside the session at `~/.artemisia/lessons.jsonl` and are
+global by default; `--rsi-scope` isolates a run.
+
+## 2. Package map
+
+| Package | Responsibility |
+| --- | --- |
+| `cmd/artemisia` | Process entry point; version injected via `-ldflags -X main.version`. |
+| `config` | `BaseDir()`: anchors `artemisia.json`/`skills` next to the executable (or the CWD for `go run`). |
+| `cli` | The harness: flag parsing, session assembly, TUI/REPL, custom tools (HttpRequest, RecordFinding, RecordContext, endpoint/input mapping), orchestrator wiring, RSI runtime. |
+| `guardrails` | The code-enforced safety layer: egress allowlist + local proxy, command parser/policy, path policy, bubblewrap sandbox, environment scrubbing, strict egress. |
+| `orchestrator` | Planner/worker loop with a JSON state artifact, live worker limit, resume. |
+| `rsi` | Evidence-gated lesson memory in an append-only JSONL log. |
+| `skills/` | `SKILL.md` procedure packs loaded at runtime. |
+
+The LLM agent runtime (tool calling, permissions, compaction, transcript, MCP,
+skills protocol) comes from the `norma` SDK (`go.mod`), not from this tree.
+Artemisia is the AppSec domain layer on top of it.
+
+## 3. Session assembly (`cli/session.go`)
+
+`newHarness` resolves the provider and calls `newHarnessWithProvider`, which:
+
+1. Creates the per-session stores (findings, surface, RSI) and resolves paths.
+2. Detects the sandbox (`guardrails.DetectSandbox`).
+3. Builds a `guardrails.Policy` and starts the local egress proxy
+   (`guardrails.StartProxy`); the proxy URL is injected into tools and the
+   child environment.
+4. Builds the toolset: `tool.DefaultTools()` plus `HttpRequest`, the finding
+   tools, `RecordEndpoint`/`RecordInput` listing tools, `WebFetch`, optional
+   `WebSearch`, and MCP tools.
+5. Wraps the file/shell tools with `guardrails.Wrap` (Bash → `bashGuard`,
+   Read/Write/Edit/Glob/Grep → `pathGuard`).
+6. Creates the `agentcore.Session` with the AppSec system prompt, the runtime
+   environment block, and the source-first directive.
+
+## 4. Tool layer
+
+Custom tools added by the harness:
+
+| Tool | Purpose | Guarded by |
+| --- | --- | --- |
+| `HttpRequest` | Precise HTTP(S) tests; saves the full exchange. | `Policy.CheckURL` before send and on every redirect; routes through the egress proxy. |
+| `RecordFinding` / `UpdateFindingStatus` / `RetestFinding` / `ListFindings` | Findings store + per-finding Markdown report. | Local artifacts only (`Permissions` allow; read-only safe). |
+| `RecordEndpoint` / `RecordInput` / `ListEndpoints` / `ListInputs` | Surface map + source-to-sink flows. | Local artifacts only. |
+| `RecordContext` | Fills/augments the Context tab (never overwrites operator text). | Local artifact only. |
+| `SearchLessons` / `ListLessons` | Retrieve lessons relevant to an intent, or list all visible lessons. | Local artifact only. |
+
+`tool.DefaultTools()` (Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash) are wrapped
+by the path/command guards. MCP and `WebSearch` tools are appended without the
+path/command wrapper.
+
+## 5. Guardrails (`guardrails/`)
+
+- **Egress** (`policy.go` + `proxy.go`): `AllowHost`/`CheckURL` accept loopback
+  always (unless offline) and otherwise require `--scope`/`--allow-egress`
+  (domain, `*.domain`, IP/CIDR, or URL). Bash HTTP(S) traffic and `HttpRequest`
+  go through the local proxy, which re-checks the host and applies noise pacing.
+- **Commands** (`CheckCommand`): real shell parse (`mvdan.cc/sh/syntax`),
+  fail-closed on parse/substitution errors. A `hardDeny` set blocks privilege
+  escalation, host/container/kernel/firewall control, partitioning, persistence,
+  raw-network clients (`nc`, `nmap`, `telnet`, DB clients, `openssl s_client`)
+  and `ssh`; installs and dangerous actions require the matching flags and/or
+  approval. The dangerous set is **split into three independent categories**:
+  `host` (`--allow-host-control`), `network` (`--allow-raw-network`), and
+  `exec` (`--allow-inline-code`: inline interpreter code like `python -c` plus
+  destructive `git push/reset/clean`). The legacy `--allow-dangerous` enables all
+  three. A category that is **ON routes the command through the approval ask**
+  (it never auto-allows); **OFF hard-denies without asking**. Inline code
+  (`-c`/`-e`/attached flags, scriptless interpreters and shells reading stdin)
+  is gated because it can bypass the egress proxy.
+- **Paths** (`CheckPath`): resolves symlinks, confines reads/writes to allowed
+  roots, blocks `.git` writes, session audit files, and secret material. Device
+  sinks (`/dev/null`, `/dev/stdout`, …) are allowed as redirect targets. The
+  writable/readable root lists are held in a lock-protected `fsState` shared by
+  worker policy copies, so the Guardrails tab can add roots (`AddWriteRoot` /
+  `AddReadRoot`) live while tools run.
+- **Sandbox** (`sandbox.go`): bubblewrap with `/` read-only and `/tmp` tmpfs;
+  the working/session sandbox and `--allow-path` roots are bind-mounted writable;
+  `HOME`/`TMPDIR` move inside the sandbox.
+- **Environment** (`env.go`): secret-looking vars are blanked and target HTTP(S)
+  is forced through the guard proxy.
+- **Strict egress** (`--strict-egress`): when a sandbox is active, Bash runs with
+  `--unshare-net`, so subprocesses cannot open raw sockets and bypass `--scope`;
+  testing then goes through `HttpRequest`. Without bwrap, Bash is refused rather
+  than run unconfined.
+
+## 6. Autonomous loop (`cli/auto.go` + `orchestrator/`)
+
+1. **Bootstrap recon worker.** Before planning, one bounded read-only worker
+   inventories the project and calls `RecordContext` to fill the Context tab. It
+   never overwrites operator text: empty context is filled, non-empty context is
+   only appended to (see `app.MergeContext`).
+2. **Budget sizing.** After recon, `engagementBudget` (`cli/budget.go`) scans the
+   target (source files/bytes, mobile package, recon context) and sizes the run:
+   round count and a **total** intent budget. The per-round intent count is left
+   to the planner (counts may differ per round). `--rounds` / `--max-intents`
+   override; `--intents` caps a round. The estimate is **soft**: when the planner
+   still has work at the cap, `Run` extends `MaxRounds` and `State.MaxTotalIntents`
+   stepwise (`extendRounds`, `applyPlan`) up to `MaxRoundsHard` /
+   `MaxTotalIntentsHard` (~3×/2×, capped) instead of stopping.
+3. **Drain then plan.** Before each planning round, `Run` calls `runPending`
+   to finish any intents still pending from earlier rounds (a resumed run, a
+   manual retry, or an interrupted worker). Only then is the planner asked, so
+   it always sees settled results and no old work runs behind the new plan.
+4. **Planner** (`orchestrator.Plan`) returns JSON intents; the planner prompt
+   includes the goal, application context, scope, source-first hint, facts,
+   intent history and lessons retrieved for the current goal (not a fixed
+   global block). Workers are instructed to call `SearchLessons` for their
+   intent before acting.
+5. **Workers** execute intents concurrently under a live-adjustable limit
+   (`SetMaxWorkers`, Agents tab `−`/`+`). Each worker records findings and the
+   intent result is written back to `orchestration.json`.
+6. **Approvals.** Interactive auto runs route worker guardrail requests to the
+   **Ask tab** (`tuiBridge.ask`); the worker blocks until the operator allows or
+   denies, with no timeout. Non-interactive runs fail closed or rely on the
+   `--allow-install`/`--allow-dangerous` flags.
+7. **Operator steering.** The Chat tab stays live during a run: a typed message
+   is forwarded to the orchestrator (`Orchestrator.Steer`) and injected into the
+   next planner round and that round's worker prompts as authoritative guidance.
+   Messages sent before the orchestrator attaches (during the bootstrap recon
+   worker) are buffered by `app.SteerOrchestrator` and flushed on attach. The
+   chat also mirrors concise planner events so it remains the operator/planner
+   interface. A `/chat <prompt>` message is the exception: it runs one
+   main-agent (`app.sess`) turn in parallel with its own cancel state and is not
+   sent to the planner.
+8. **Resolve.** Blocked/failed intents appear in the **Resolve** tab. Retry
+   (`Orchestrator.RetryIntent`) resets one to pending so the next round
+   re-dispatches it; accept (`ResolveIntent`) closes it as done. Both persist to
+   `orchestration.json`; they act on the live run (there is no live loop after a
+   run completes, so restart `/auto` with the same goal to resume).
+9. **Resume.** Re-running with the same goal resumes an unfinished
+   `orchestration.json`; interrupted workers are reset to pending.
+
+## 7. RSI (`rsi/`)
+
+Findings and retests propose positive/negative/caution lessons in an append-only
+JSONL log (`~/.artemisia/lessons.jsonl`). Lessons are **global by default** (scope
+`global`) and are **anonymized** before storage — finding titles/descriptions
+are not stored, class/topics are restricted to a security vocabulary, URLs,
+hosts, IPs, emails, paths, tokens, phone/CPF/CNPJ-style values, long ids and
+numbers become placeholders, and explicit scopes/sessions are hashed — so they
+carry over between projects without revealing the current target. Lesson ids are normalized (case/punctuation/ids collapsed) so
+repeated observations strengthen one lesson instead of duplicating it. In `auto`
+mode corroborated lessons are adopted and injected into later prompts; repeated
+dead-end directions adopt a bounded caution lesson. Retrieval is lexical and
+deterministic: `Store.Search` ranks visible lessons by cue/action overlap, exact
+cue match, support, kind and recency. The planner queries with goal/context/facts
+and each worker queries with its intent via `SearchLessons`; `ListLessons`
+remains the unfiltered listing. The **TUI RSI tab shows only the lessons this
+session created or strengthened** (`Store.BySession`), while prompt injection
+draws on the full visible/global set. An explicit `--rsi-scope` isolates a run.
+Modes: `auto|inject|shadow|off`; shadow never injects and disables search.
+
+## 8. Trust boundaries and known limitations
+
+| Boundary | Implementation |
+| --- | --- |
+| Egress (HTTP/S) | Egress allowlist + local proxy; `HttpRequest` re-checks every redirect. |
+| Egress (raw sockets) | Only confined with `--strict-egress` + bwrap (`--unshare-net`); otherwise arbitrary code that opens raw sockets is not scope-checked. |
+| Command → host | Parsed shell policy with `hardDeny` and install/dangerous gates; environment assignments, shell `-c` variants, heredocs/stdin, dynamic redirects, download flags and git global options are validated. |
+| Target payloads | `CheckTargetPayload` scans HTTP body/query/header, curl/wget data/files and executed interpreter/shell scripts (including URL/base64 encodings) and blocks reverse/bind shells, persistence, secret/data access, exfiltration, lateral movement, privilege escalation and SSRF to metadata/loopback/private/internal/file destinations. |
+| Filesystem | Path guards on file tools and common Bash read/write commands; Bash writes are fully confined only with bwrap. |
+| Secrets → disk/log | Secret-file policy and environment scrubbing; MCP servers receive a scrubbed base environment but run as trusted host processes outside the command/path/egress wrappers. |
+| Background tools | `Monitor`/`TaskOutput`/`TaskStop`/`TaskList` are disabled in every session because they would execute commands outside the guardrail wrapper. |
+
+The norma untrusted-output framing is **disabled** in this harness
+(`UntrustedOutputBoundary: false`), so tool output is not nonce-framed before it
+reaches the model — treat fetched content as hostile. Enable strict egress and a
+disposable VM/container when assessing untrusted targets.
+
+## 9. Where to look next
+
+- [`docs/README.md`](README.md) — which documents are current vs. legacy.
+- [`docs/rsi-lessons.md`](rsi-lessons.md) — RSI behaviour.
+- `scripts/verify.sh` — local checks.

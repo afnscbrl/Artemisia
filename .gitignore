@@ -1,0 +1,31 @@
+# local config (copy artemisia.example.json)
+artemisia.json
+*.local
+
+# session transcripts and lessons live outside the tree by default; ignore local copies
+/.artemisia/
+/sessions/
+
+# build artifacts
+/artemisia
+/artemisia.new
+/artemisia.old
+/dist/
+*.exe
+
+# local environment
+.env
+
+# development tools
+.idea/
+.vscode/
+*.swp
+*.swo
+.claude/
+__pycache__/
+*.pyc
+*.pyo
+
+# os
+.DS_Store
+Thumbs.db

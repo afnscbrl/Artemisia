@@ -1,0 +1,25 @@
+[Unit]
+Description=Artemisia application
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=artemisia
+Group=artemisia
+WorkingDirectory=/opt/artemisia
+Environment=ARTEMISIA_JWT_KEY_DIR=/opt/artemisia/keys
+ExecStart=/opt/artemisia/artemisia -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+KillMode=control-group
+UMask=0002
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=artemisia
+
+[Install]
+WantedBy=multi-user.target

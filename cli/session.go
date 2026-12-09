@@ -1,0 +1,475 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/Autumn-27/artemisia/config"
+	"github.com/Autumn-27/artemisia/guardrails"
+	"github.com/Autumn-27/artemisia/orchestrator"
+	"github.com/afnscbrl/Norma/agentcore"
+	"github.com/afnscbrl/Norma/compaction"
+	"github.com/afnscbrl/Norma/llm"
+	"github.com/afnscbrl/Norma/permission"
+	"github.com/afnscbrl/Norma/skill"
+	"github.com/afnscbrl/Norma/tool"
+	"github.com/afnscbrl/Norma/transcript"
+)
+
+// callbacks are the interactive hooks the REPL provides to the session.
+type callbacks struct {
+	canUse  permission.CanUseTool
+	ask     tool.AskUserFunc
+	approve func(ctx context.Context, category, reason string) bool
+}
+
+// harness bundles a live agent session with its on-disk artifacts.
+type app struct {
+	cfg       Config
+	sess      *agentcore.Session
+	prov      llm.Provider
+	swapper   *switchableProvider
+	skills    *skill.Registry
+	skillHub  *skillHub
+	mcp       *mcpRuntime
+	mcpTools  []tool.CoreTool
+	findings  *findingStore
+	surface   *surfaceStore
+	rsi       *rsiRuntime
+	policy    *guardrails.Policy
+	proxy     *guardrails.Proxy
+	sandbox   *guardrails.Sandbox
+	sessionID string
+	dir       string
+
+	contextMu   sync.RWMutex
+	context     string
+	contextPath string
+
+	orchMu      sync.Mutex
+	activeOrch  *orchestrator.Orchestrator
+	autoWorkers int
+	// pendingSteer buffers operator messages typed before the orchestrator is
+	// attached (e.g. while the bootstrap recon worker runs). They are flushed
+	// into the orchestrator as soon as it attaches.
+	pendingSteer []string
+}
+
+// Context returns the operator-provided application context.
+func (h *app) Context() string {
+	if h == nil {
+		return ""
+	}
+	h.contextMu.RLock()
+	defer h.contextMu.RUnlock()
+	return h.context
+}
+
+// SetContext updates the in-memory context and persists it next to the session.
+func (h *app) SetContext(s string) error {
+	if h == nil {
+		return fmt.Errorf("harness unavailable")
+	}
+	h.contextMu.Lock()
+	h.context = s
+	path := h.contextPath
+	h.contextMu.Unlock()
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(s), 0o600)
+}
+
+// AutoWorkers returns the configured concurrent-worker limit.
+func (h *app) AutoWorkers() int {
+	if h == nil {
+		return 1
+	}
+	h.orchMu.Lock()
+	defer h.orchMu.Unlock()
+	if h.autoWorkers < 1 {
+		return 1
+	}
+	return h.autoWorkers
+}
+
+// SetAutoWorkers changes the concurrent-worker limit for the current run (live)
+// and for future runs. It returns the applied value.
+func (h *app) SetAutoWorkers(n int) int {
+	if h == nil {
+		return 1
+	}
+	n = normalizedWorkers(n)
+	h.orchMu.Lock()
+	h.autoWorkers = n
+	active := h.activeOrch
+	h.orchMu.Unlock()
+	if active != nil {
+		active.SetMaxWorkers(n)
+	}
+	return n
+}
+
+func (h *app) attachOrchestrator(o *orchestrator.Orchestrator) {
+	if h == nil || o == nil {
+		return
+	}
+	h.orchMu.Lock()
+	h.activeOrch = o
+	n := h.autoWorkers
+	pending := h.pendingSteer
+	h.pendingSteer = nil
+	h.orchMu.Unlock()
+	if n >= 1 {
+		o.SetMaxWorkers(n)
+	}
+	for _, s := range pending {
+		o.Steer(s)
+	}
+}
+
+func (h *app) detachOrchestrator(o *orchestrator.Orchestrator) {
+	if h == nil {
+		return
+	}
+	h.orchMu.Lock()
+	if h.activeOrch == o {
+		h.activeOrch = nil
+	}
+	// Drop any leftover guidance so a later run does not inherit it.
+	h.pendingSteer = nil
+	h.orchMu.Unlock()
+}
+
+// SteerOrchestrator forwards an operator message to the live planner. If the
+// orchestration is not attached yet (for example during the bootstrap recon
+// worker), the message is buffered and delivered as soon as it attaches. It
+// returns true when the message reached a live orchestrator.
+func (h *app) SteerOrchestrator(text string) bool {
+	if h == nil {
+		return false
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	h.orchMu.Lock()
+	active := h.activeOrch
+	if active == nil {
+		h.pendingSteer = append(h.pendingSteer, text)
+	}
+	h.orchMu.Unlock()
+	if active != nil {
+		active.Steer(text)
+		return true
+	}
+	return false
+}
+
+// RetryIntent re-dispatches a blocked/failed intent on the live orchestration.
+// Returns false when no orchestrator is running.
+func (h *app) RetryIntent(id string) bool {
+	if h == nil {
+		return false
+	}
+	h.orchMu.Lock()
+	active := h.activeOrch
+	h.orchMu.Unlock()
+	if active == nil {
+		return false
+	}
+	return active.RetryIntent(id)
+}
+
+// ResolveIntent closes a blocked/failed intent with the given status on the live
+// orchestration. Returns false when no orchestrator is running.
+func (h *app) ResolveIntent(id, status string) bool {
+	if h == nil {
+		return false
+	}
+	h.orchMu.Lock()
+	active := h.activeOrch
+	h.orchMu.Unlock()
+	if active == nil {
+		return false
+	}
+	return active.ResolveIntent(id, status)
+}
+
+func normalizedWorkers(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > 8 {
+		return 8
+	}
+	return n
+}
+
+// skipSkills are server/web-platform or network-recon oriented procedures that
+// are not part of the default web/mobile AppSec harness.
+var skipSkills = map[string]bool{
+	"bbot-recon":    true,
+	"scopesentry":   true,
+	"edr-bypass-re": true,
+}
+
+func newHarness(cfg Config, sessionID, resumeID string, cb callbacks) (*app, error) {
+	if strings.TrimSpace(cfg.Model) == "" {
+		return nil, errors.New("no model configured: pass --model or set ARTEMISIA_LLM_MODEL / ARTEMISIA_MODEL (and a provider key such as ANTHROPIC_API_KEY or OPENAI_API_KEY)")
+	}
+	if cfg.WorkingDir == "" {
+		cfg.WorkingDir = mustCwd()
+	}
+	resume := resumeID != ""
+	if resume {
+		sessionID = resumeID
+	}
+	if sessionID == "" {
+		sessionID = transcript.NewSessionID()
+	}
+
+	prov, err := buildProvider(cfg, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("llm provider: %w", err)
+	}
+	return newHarnessWithProvider(cfg, sessionID, resume, cb, prov)
+}
+
+// newHarnessWithProvider builds the session around an explicit provider. It
+// exists so tests can drive the harness offline with a scripted model.
+func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callbacks, prov llm.Provider) (*app, error) {
+	// Wrap the provider so /model and /provider can swap it at runtime while the
+	// live session (and workers) keep using the same stable interface.
+	sp, ok := prov.(*switchableProvider)
+	if !ok {
+		sp = newSwitchableProvider(prov, providerLabel(cfg))
+		prov = sp
+	}
+	sessionDir := filepath.Join(cfg.SessionsDir, sessionID)
+	reportDir := strings.TrimSpace(cfg.FindingsDir)
+	if reportDir == "" {
+		reportDir = filepath.Join(cfg.WorkingDir, "findings")
+	}
+	if isReadOnlyPermission(cfg.Permission) {
+		// A read-only engagement must not write into the target tree. Keep the
+		// per-finding reports with the session artifacts instead.
+		reportDir = filepath.Join(sessionDir, "reports")
+	}
+	findings := &findingStore{
+		path:       filepath.Join(sessionDir, "findings.jsonl"),
+		retestPath: filepath.Join(sessionDir, "retests.jsonl"),
+		reportDir:  reportDir,
+	}
+	httpDir := filepath.Join(sessionDir, "http")
+	surface := &surfaceStore{
+		endpointPath: filepath.Join(sessionDir, "endpoints.jsonl"),
+		inputPath:    filepath.Join(sessionDir, "inputs.jsonl"),
+	}
+	rt := newRSIRuntime(cfg, sessionID, cfg.WorkingDir)
+
+	sandbox, err := guardrails.DetectSandbox(cfg.Sandbox)
+	if err != nil {
+		return nil, err
+	}
+	if !sandbox.Enabled && strings.ToLower(strings.TrimSpace(cfg.Sandbox)) != "off" {
+		log.Printf("[guardrails] bubblewrap unavailable; Bash runs with code guards only (use --sandbox on to fail closed)")
+	}
+	home, _ := os.UserHomeDir()
+	noise := guardrails.NewNoise(cfg.Noise)
+	policy, err := guardrails.NewPolicy(guardrails.Config{
+		WorkDir:          cfg.WorkingDir,
+		SessionDir:       sessionDir,
+		HarnessDir:       config.BaseDir(),
+		HomeDir:          home,
+		AllowPaths:       cfg.AllowPaths,
+		Scope:            cfg.Scope,
+		AllowEgress:      cfg.AllowEgress,
+		AllowSecrets:     cfg.AllowSecrets,
+		AllowInstall:     cfg.AllowInstall,
+		AllowDangerous:   cfg.AllowDangerous,
+		AllowHostControl: cfg.AllowHostControl,
+		AllowRawNetwork:  cfg.AllowRawNetwork,
+		AllowInlineCode:  cfg.AllowInlineCode,
+		AllowAllEgress:   cfg.AllowAllEgress,
+		Offline:          cfg.Offline,
+		StrictEgress:     cfg.StrictEgress,
+		SandboxEnabled:   sandbox.Enabled,
+		Approve:          cb.approve,
+		Noise:            noise,
+	})
+	if err != nil {
+		return nil, err
+	}
+	proxy, err := guardrails.StartProxy(policy, noise, cfg.Proxy)
+	if err != nil {
+		return nil, fmt.Errorf("guardrail egress proxy: %w", err)
+	}
+	policy.ProxyURL = proxy.URL()
+
+	tools := tool.DefaultTools()
+	tools = append(tools,
+		newHTTPRequestTool(httpDir, policy, cfg.ProxyCA),
+		newRecordFindingTool(findings, rt),
+		newUpdateFindingStatusTool(findings, rt),
+		newRetestFindingTool(findings, rt),
+		newListFindingsTool(findings),
+		newListLessonsTool(rt),
+		newSearchLessonsTool(rt),
+		newRecordEndpointTool(surface),
+		newRecordInputTool(surface),
+		newListEndpointsTool(surface),
+		newListInputsTool(surface),
+		tool.NewWebFetch(tool.WebFetchConfig{Proxy: policy.ProxyURL, CACert: cfg.ProxyCA}),
+	)
+	if cfg.WebSearch && !cfg.Offline {
+		ws, err := tool.NewWebSearch(tool.WebSearchConfig{Backend: cfg.WebSearchBackend})
+		if err == nil {
+			tools = append(tools, ws)
+		}
+	}
+
+	skills := loadSkills(cfg.SkillsDir)
+	if skills == nil {
+		skills = skill.NewRegistry()
+	}
+	skillHub := newSkillHub(skills)
+	mcpEnv := guardrails.ScrubEnv(policy.SandboxHome, policy.SandboxTmp, policy.ProxyURL, cfg.ProxyCA)
+	mcpRT, mcpTools := loadMCP(cfg.MCPServers, mcpEnv)
+	tools = append(tools, mcpTools...)
+
+	for i := range tools {
+		tools[i] = guardrails.Wrap(tools[i], policy, sandbox)
+	}
+
+	contextPath := filepath.Join(sessionDir, "context.md")
+	ctxText := strings.TrimSpace(cfg.Context)
+	if ctxText == "" {
+		if b, err := os.ReadFile(contextPath); err == nil {
+			ctxText = strings.TrimSpace(string(b))
+		}
+	}
+	mode, canUse := permissionSetup(cfg.Permission, cb.canUse)
+
+	sess := agentcore.NewSession(agentcore.Options{
+		Provider:                   prov,
+		SystemPrompt:               []string{appsecSystemPrompt, environmentBlock(cfg, sessionID)},
+		Tools:                      tools,
+		Skills:                     skills,
+		PermissionMode:             mode,
+		CanUseTool:                 canUse,
+		Compaction:                 &compaction.Config{ContextWindow: cfg.ContextWindow},
+		WorkingDir:                 cfg.WorkingDir,
+		MaxTurns:                   cfg.MaxTurns,
+		MaxTokens:                  cfg.MaxTokens,
+		Todos:                      tool.NewTodoStore(),
+		AskUser:                    cb.ask,
+		Transcript:                 transcript.NewStore(cfg.SessionsDir),
+		SessionID:                  sessionID,
+		ToolOutputDir:              filepath.Join(sessionDir, "tool-output"),
+		MaxToolOutputChars:         60000,
+		UntrustedOutputBoundary:    false,
+		WebFetchDisableDirectRetry: true,
+		// Background tools (Monitor/TaskOutput/...) execute shell commands
+		// outside the guardrail wrapper, so the harness never enables them.
+		DisableBackgroundTasks: true,
+		BashEnv:                guardrails.ScrubEnv(policy.SandboxHome, policy.SandboxTmp, policy.ProxyURL, cfg.ProxyCA),
+		SystemReminderFunc: func() string {
+			parts := make([]string, 0, 2)
+			if r := rt.Reminder(); strings.TrimSpace(r) != "" {
+				parts = append(parts, r)
+			}
+			if r := skillHub.Reminder(); strings.TrimSpace(r) != "" {
+				parts = append(parts, r)
+			}
+			return strings.Join(parts, "\n\n")
+		},
+	})
+	if resume {
+		if err := sess.Resume(sessionID); err != nil {
+			_ = sess.Close()
+			mcpRT.Close()
+			return nil, fmt.Errorf("resume session %s: %w", sessionID, err)
+		}
+	}
+
+	return &app{
+		cfg: cfg, sess: sess, prov: prov, swapper: sp, skills: skills, skillHub: skillHub,
+		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, rsi: rt, policy: policy, proxy: proxy,
+		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
+		context: ctxText, contextPath: contextPath,
+		autoWorkers: normalizedWorkers(cfg.AutoWorkers),
+	}, nil
+}
+
+func (h *app) Close() error {
+	if h == nil {
+		return nil
+	}
+	var err error
+	if h.sess != nil {
+		err = h.sess.Close()
+	}
+	if h.proxy != nil {
+		_ = h.proxy.Close()
+	}
+	if h.mcp != nil {
+		h.mcp.Close()
+	}
+	return err
+}
+
+func loadSkills(dir string) *skill.Registry {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	reg, err := skill.LoadDir(dir)
+	if err != nil {
+		return nil
+	}
+	kept := make([]skill.Skill, 0, len(reg.List()))
+	for _, s := range reg.List() {
+		if skipSkills[s.Name] {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return skill.NewRegistry(kept...)
+}
+
+func isReadOnlyPermission(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "plan", "read-only", "readonly":
+		return true
+	}
+	return false
+}
+
+func permissionSetup(name string, canUse permission.CanUseTool) (permission.Mode, permission.CanUseTool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "bypass", "bypasspermissions", "yolo":
+		return permission.ModeBypass, nil
+	case "plan", "read-only", "readonly":
+		return permission.ModePlan, nil
+	case "accept-edits", "acceptedits":
+		return permission.ModeAcceptEdits, canUse
+	case "dont-ask", "dontask":
+		return permission.ModeDontAsk, nil
+	case "auto":
+		return permission.ModeAuto, nil
+	default:
+		return permission.ModeDefault, canUse
+	}
+}

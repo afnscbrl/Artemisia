@@ -1,0 +1,223 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/afnscbrl/Norma/llm"
+)
+
+// ProviderProfile is a named LLM access preset switchable at runtime.
+type ProviderProfile struct {
+	Provider           string `json:"provider"`
+	Model              string `json:"model"`
+	BaseURL            string `json:"base_url,omitempty"`
+	APIKey             string `json:"api_key,omitempty"`
+	CodexAuth          string `json:"codex_auth,omitempty"`
+	CyberAccessProgram string `json:"cyber_access_program,omitempty"`
+}
+
+// providerProfiles merges configured profiles onto the built-in opencode/codex
+// presets. Configured entries win; partial entries inherit the built-in values.
+func (c Config) providerProfiles() map[string]ProviderProfile {
+	profiles := map[string]ProviderProfile{
+		"opencode": {Provider: "openai", Model: "deepseek-v4.1-flash", BaseURL: "https://opencode.ai/inference/go/v1"},
+		"codex":    {Provider: "codex", Model: "gpt-6-sol"},
+	}
+	// Keep the model/base URL of the session that is already on OpenCode.
+	if strings.Contains(strings.ToLower(c.BaseURL), "opencode.ai") {
+		p := profiles["opencode"]
+		if strings.TrimSpace(c.Model) != "" {
+			p.Model = c.Model
+		}
+		if strings.TrimSpace(c.BaseURL) != "" {
+			p.BaseURL = c.BaseURL
+		}
+		profiles["opencode"] = p
+	}
+	for name, p := range c.Providers {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		base := profiles[name]
+		if strings.TrimSpace(p.Provider) == "" {
+			p.Provider = base.Provider
+		}
+		if strings.TrimSpace(p.Model) == "" {
+			p.Model = base.Model
+		}
+		if strings.TrimSpace(p.BaseURL) == "" {
+			p.BaseURL = base.BaseURL
+		}
+		if strings.TrimSpace(p.APIKey) == "" {
+			p.APIKey = c.APIKey
+		}
+		profiles[name] = p
+	}
+	return profiles
+}
+
+func (c Config) providerProfileNames() []string {
+	profiles := c.providerProfiles()
+	names := make([]string, 0, len(profiles))
+	for n := range profiles {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func providerLabel(cfg Config) string {
+	p := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	if p == "" {
+		return cfg.Model
+	}
+	return p + "/" + cfg.Model
+}
+
+// buildProvider creates the underlying LLM provider from cfg: the Codex
+// ChatGPT backend, or an OpenAI/Anthropic wire format with the custom client
+// needed for OpenCode headers and the Daybreak access program.
+func buildProvider(cfg Config, sessionID string) (llm.Provider, error) {
+	providerName := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	if providerName == "" {
+		providerName = string(llm.FormatAnthropic)
+	}
+	if providerName == "codex" {
+		return newCodexProvider(cfg, sessionID)
+	}
+	provCfg := llm.Config{
+		Format:  llm.Format(providerName),
+		Model:   cfg.Model,
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Proxy:   cfg.LLMProxy,
+	}
+	program := normalizeCyberProgram(cfg.CyberAccessProgram)
+	isResponses := providerName == string(llm.FormatOpenAIResponses)
+	isOpenCode := strings.Contains(strings.ToLower(cfg.BaseURL), "opencode.ai")
+	if isOpenCode || (isResponses && program != "") {
+		var client *http.Client
+		if isOpenCode {
+			client = modelHTTPClient(cfg.BaseURL, cfg.LLMProxy, sessionID)
+		} else {
+			client = &http.Client{Transport: transportWithProxy(cfg.LLMProxy)}
+		}
+		if isResponses && program != "" {
+			client.Transport = accessProgramRoundTripper{base: client.Transport, program: program}
+		}
+		provCfg.HTTPClient = client
+		provCfg.Proxy = "" // the custom client already applies the proxy
+	}
+	return llm.NewProvider(provCfg)
+}
+
+// switchableProvider is a stable llm.Provider whose backing implementation can
+// be swapped at runtime (e.g. /model, /provider) while sessions keep using it.
+type switchableProvider struct {
+	mu    sync.RWMutex
+	inner llm.Provider
+	label string
+}
+
+func newSwitchableProvider(inner llm.Provider, label string) *switchableProvider {
+	return &switchableProvider{inner: inner, label: label}
+}
+
+func (s *switchableProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	s.mu.RLock()
+	p := s.inner
+	s.mu.RUnlock()
+	return p.Stream(ctx, req)
+}
+
+func (s *switchableProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	s.mu.RLock()
+	p := s.inner
+	s.mu.RUnlock()
+	return p.Complete(ctx, req)
+}
+
+// Swap replaces the backing provider (safe for concurrent sessions).
+func (s *switchableProvider) Swap(p llm.Provider, label string) {
+	if p == nil {
+		return
+	}
+	s.mu.Lock()
+	s.inner = p
+	s.label = label
+	s.mu.Unlock()
+}
+
+// Label reports the current provider label (e.g. "openai/gpt-4o").
+func (s *switchableProvider) Label() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.label
+}
+
+// SetModel rebuilds the provider with a new model for the current access and
+// swaps it in. Sessions and workers using the switchable provider pick it up on
+// their next call.
+func (h *app) SetModel(model string) error {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return errors.New("usage: /model <model-id>")
+	}
+	trial := h.cfg
+	trial.Model = model
+	prov, err := buildProvider(trial, h.sessionID)
+	if err != nil {
+		return err
+	}
+	h.swapper.Swap(prov, providerLabel(trial))
+	h.cfg.Model = model
+	return nil
+}
+
+// SetProviderProfile switches to a named access profile (opencode, codex, ...).
+func (h *app) SetProviderProfile(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("usage: /provider <name>")
+	}
+	profiles := h.cfg.providerProfiles()
+	p, ok := profiles[name]
+	if !ok {
+		return fmt.Errorf("unknown provider %q (have: %s)", name, strings.Join(h.cfg.providerProfileNames(), ", "))
+	}
+	trial := h.cfg
+	trial.Provider = p.Provider
+	trial.Model = p.Model
+	trial.BaseURL = p.BaseURL
+	if strings.TrimSpace(p.APIKey) != "" {
+		trial.APIKey = p.APIKey
+	}
+	trial.CodexAuth = p.CodexAuth
+	trial.CyberAccessProgram = p.CyberAccessProgram
+	prov, err := buildProvider(trial, h.sessionID)
+	if err != nil {
+		return err
+	}
+	h.swapper.Swap(prov, name+" ("+providerLabel(trial)+")")
+	h.cfg.Provider = trial.Provider
+	h.cfg.Model = trial.Model
+	h.cfg.BaseURL = trial.BaseURL
+	h.cfg.APIKey = trial.APIKey
+	h.cfg.CodexAuth = trial.CodexAuth
+	h.cfg.CyberAccessProgram = trial.CyberAccessProgram
+	return nil
+}
+
+// ProviderProfileNames lists the switchable access profiles.
+func (h *app) ProviderProfileNames() []string { return h.cfg.providerProfileNames() }
+
+// ProviderProfiles returns the switchable access profiles.
+func (h *app) ProviderProfiles() map[string]ProviderProfile { return h.cfg.providerProfiles() }
