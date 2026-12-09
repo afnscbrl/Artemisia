@@ -3,7 +3,7 @@ module github.com/afnscbrl/Artemisia
 go 1.26.11
 
 require (
-	github.com/afnscbrl/Norma v0.0.0-20261209164738-9d65fcab9c4d
+	github.com/afnscbrl/Norma v0.0.0-20261209164738-8c624e3bbb68
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
