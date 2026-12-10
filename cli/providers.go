@@ -90,33 +90,72 @@ func buildProvider(cfg Config, sessionID string) (llm.Provider, error) {
 	if providerName == "" {
 		providerName = string(llm.FormatAnthropic)
 	}
+	var (
+		prov llm.Provider
+		err  error
+	)
 	if providerName == "codex" {
-		return newCodexProvider(cfg, sessionID)
-	}
-	provCfg := llm.Config{
-		Format:  llm.Format(providerName),
-		Model:   cfg.Model,
-		BaseURL: cfg.BaseURL,
-		APIKey:  cfg.APIKey,
-		Proxy:   cfg.LLMProxy,
-	}
-	program := normalizeCyberProgram(cfg.CyberAccessProgram)
-	isResponses := providerName == string(llm.FormatOpenAIResponses)
-	isOpenCode := strings.Contains(strings.ToLower(cfg.BaseURL), "opencode.ai")
-	if isOpenCode || (isResponses && program != "") {
-		var client *http.Client
-		if isOpenCode {
-			client = modelHTTPClient(cfg.BaseURL, cfg.LLMProxy, sessionID)
-		} else {
-			client = &http.Client{Transport: transportWithProxy(cfg.LLMProxy)}
+		prov, err = newCodexProvider(cfg, sessionID)
+	} else {
+		provCfg := llm.Config{
+			Format:  llm.Format(providerName),
+			Model:   cfg.Model,
+			BaseURL: cfg.BaseURL,
+			APIKey:  cfg.APIKey,
+			Proxy:   cfg.LLMProxy,
 		}
-		if isResponses && program != "" {
-			client.Transport = accessProgramRoundTripper{base: client.Transport, program: program}
+		program := normalizeCyberProgram(cfg.CyberAccessProgram)
+		isResponses := providerName == string(llm.FormatOpenAIResponses)
+		isOpenCode := strings.Contains(strings.ToLower(cfg.BaseURL), "opencode.ai")
+		if isOpenCode || (isResponses && program != "") {
+			var client *http.Client
+			if isOpenCode {
+				client = modelHTTPClient(cfg.BaseURL, cfg.LLMProxy, sessionID)
+			} else {
+				client = &http.Client{Transport: transportWithProxy(cfg.LLMProxy)}
+			}
+			if isResponses && program != "" {
+				client.Transport = accessProgramRoundTripper{base: client.Transport, program: program}
+			}
+			provCfg.HTTPClient = client
+			provCfg.Proxy = "" // the custom client already applies the proxy
 		}
-		provCfg.HTTPClient = client
-		provCfg.Proxy = "" // the custom client already applies the proxy
+		prov, err = llm.NewProvider(provCfg)
 	}
-	return llm.NewProvider(provCfg)
+	if err != nil {
+		return nil, err
+	}
+	if omitsTemperature(providerName) {
+		prov = &noTemperatureProvider{inner: prov}
+	}
+	return prov, nil
+}
+
+// omitsTemperature reports whether the wire format/provider rejects or ignores
+// a caller-supplied temperature (OpenAI reasoning models and the Codex backend
+// are strict about it), so the harness must not send the field at all.
+func omitsTemperature(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case string(llm.FormatOpenAI), string(llm.FormatOpenAIResponses), "codex":
+		return true
+	}
+	return false
+}
+
+// noTemperatureProvider strips temperature from every completion request before
+// it reaches an OpenAI/Codex provider.
+type noTemperatureProvider struct {
+	inner llm.Provider
+}
+
+func (p *noTemperatureProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	req.Temperature = nil
+	return p.inner.Stream(ctx, req)
+}
+
+func (p *noTemperatureProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	req.Temperature = nil
+	return p.inner.Complete(ctx, req)
 }
 
 // switchableProvider is a stable llm.Provider whose backing implementation can

@@ -101,3 +101,48 @@ func TestTUIProviderCommands(t *testing.T) {
 		t.Fatalf("model = %q", h.cfg.Model)
 	}
 }
+
+type tempProvider struct {
+	completeTemp *float64
+	streamTemp   *float64
+}
+
+func (p *tempProvider) Stream(_ context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.streamTemp = req.Temperature
+	return func(func(llm.StreamEvent, error) bool) {}
+}
+
+func (p *tempProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.completeTemp = req.Temperature
+	return llm.Message{}, "end_turn", llm.Usage{}, nil
+}
+
+func TestOmitsTemperatureProviders(t *testing.T) {
+	for _, name := range []string{"openai", "openai-responses", "codex", "OpenAI"} {
+		if !omitsTemperature(name) {
+			t.Errorf("omitsTemperature(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"anthropic", "", "custom"} {
+		if omitsTemperature(name) {
+			t.Errorf("omitsTemperature(%q) = true, want false", name)
+		}
+	}
+}
+
+func TestNoTemperatureProviderStripsField(t *testing.T) {
+	temp := 0.0
+	inner := &tempProvider{}
+	p := &noTemperatureProvider{inner: inner}
+	if _, _, _, err := p.Complete(context.Background(), llm.CompletionRequest{Temperature: &temp}); err != nil {
+		t.Fatal(err)
+	}
+	if inner.completeTemp != nil {
+		t.Fatalf("Complete forwarded temperature %v", *inner.completeTemp)
+	}
+	for range p.Stream(context.Background(), llm.CompletionRequest{Temperature: &temp}) {
+	}
+	if inner.streamTemp != nil {
+		t.Fatalf("Stream forwarded temperature %v", *inner.streamTemp)
+	}
+}
