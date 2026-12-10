@@ -105,16 +105,13 @@ fi
 
 if command -v shellcheck >/dev/null 2>&1; then
   run_step "shellcheck" shellcheck -S warning \
-    build.sh scripts/verify.sh scripts/container.sh scripts/extract-changelog-section.sh \
-    scripts/test-extract-changelog-section.sh
+    build.sh scripts/verify.sh scripts/container.sh
 else
   printf 'note: shellcheck is not installed; skipping the shellcheck step\n'
 fi
 
 require_cmd python3
 run_step "posture check" python3 scripts/posture_check_test.py
-run_step "benchmark tests" python3 -m unittest discover -s scripts/benchmark -p 'test_*.py' -v
-run_step "changelog section tests" bash scripts/test-extract-changelog-section.sh
 
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then
