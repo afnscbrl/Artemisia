@@ -154,3 +154,34 @@ func TestCoverageSnapshotTestedLocations(t *testing.T) {
 		t.Fatalf("plain snapshot should not report tested lines: %+v", plain)
 	}
 }
+
+func TestAppCoverageReport(t *testing.T) {
+	_, h := newTestTUI(t)
+	defer h.Close()
+	path := filepath.Join(h.cfg.WorkingDir, "a.go")
+	writeCoverageFile(t, path, 10)
+	h.coverage = newCoverageStore(h.cfg.WorkingDir)
+
+	rep := h.coverageReport(10)
+	if !rep.Indexed || rep.TotalFiles != 1 || rep.ReadFiles != 0 || rep.TestedFiles != 0 {
+		t.Fatalf("initial coverage report = %+v", rep)
+	}
+	if len(rep.UnreadFiles) != 1 || rep.UnreadFiles[0] != "a.go" {
+		t.Fatalf("unread backlog = %+v", rep.UnreadFiles)
+	}
+	if len(rep.UntestedFiles) != 1 || rep.UntestedFiles[0] != "a.go" {
+		t.Fatalf("untested backlog = %+v", rep.UntestedFiles)
+	}
+
+	h.coverage.RecordRead(path, 1, 5)
+	if _, err := h.findings.add(Finding{Title: "IDOR", Severity: "low", File: "a.go", Line: 2}); err != nil {
+		t.Fatal(err)
+	}
+	rep = h.coverageReport(10)
+	if rep.ReadFiles != 1 || rep.TestedFiles != 1 || len(rep.UnreadFiles) != 0 || len(rep.UntestedFiles) != 0 {
+		t.Fatalf("covered report = %+v", rep)
+	}
+	if rep.ReadLines != 5 || rep.TestedLines != 1 {
+		t.Fatalf("line counts = %+v", rep)
+	}
+}

@@ -80,6 +80,30 @@ type Memory interface {
 // permission mode.
 type WorkerFactory func(intent Intent, systemPrompt string) (*agentcore.Session, error)
 
+// CoverageReport is the host's source-review snapshot for the run. Complete
+// coverage means every indexed source file has been read at least once; tested
+// files/lines are advisory and drive the planner's backlog.
+type CoverageReport struct {
+	Indexed       bool
+	TotalFiles    int
+	ReadFiles     int
+	TestedFiles   int
+	TotalLines    int
+	ReadLines     int
+	TestedLines   int
+	UnreadFiles   []string
+	UntestedFiles []string
+	Truncated     bool
+}
+
+// Complete reports whether the whole indexed source tree has been reviewed.
+func (c CoverageReport) Complete() bool {
+	if !c.Indexed || c.TotalFiles <= 0 {
+		return true
+	}
+	return c.ReadFiles >= c.TotalFiles
+}
+
 // Options configures an orchestration run.
 type Options struct {
 	Provider llm.Provider
@@ -116,6 +140,13 @@ type Options struct {
 	// derive from MaxRounds / MaxTotalIntents in New.
 	MaxRoundsHard       int
 	MaxTotalIntentsHard int
+
+	// Exhaustive keeps planning beyond the initial round/intent budgets until the
+	// planner finishes AND Coverage reports the whole source tree reviewed. The
+	// budget values above become starting estimates that grow stepwise.
+	Exhaustive bool
+	// Coverage reports source-review progress. nil disables the coverage gate.
+	Coverage func() CoverageReport
 }
 
 const (
@@ -130,6 +161,17 @@ const (
 // maxSteerNotes bounds how many operator messages are carried into prompts. Newer
 // messages are the most current guidance; older ones roll off.
 const maxSteerNotes = 12
+
+const (
+	// exhaustiveBudgetCeiling is the practical ceiling for exhaustive runs: the
+	// soft round/intent budgets grow stepwise and never stop the run before it.
+	exhaustiveBudgetCeiling = 1_000_000
+	// exhaustiveStallLimit is how many consecutive no-progress rounds an
+	// exhaustive run tolerates before giving up instead of looping forever.
+	exhaustiveStallLimit = 3
+	// coverageListLimit bounds how many file names are rendered per backlog list.
+	coverageListLimit = 50
+)
 
 // Orchestrator runs one plan/execute loop.
 type Orchestrator struct {
@@ -151,6 +193,12 @@ type Orchestrator struct {
 	// pauseRequested is set by Pause before the caller cancels the run context;
 	// Run then records StatusPaused instead of a generic cancellation.
 	pauseRequested atomic.Bool
+
+	// Exhaustive-mode progress tracking: stallRounds counts consecutive rounds
+	// that neither added intents nor reviewed new files; lastReadFiles is the
+	// reviewed-file count observed on the previous gate check.
+	stallRounds   int
+	lastReadFiles int
 }
 
 // Pause asks the run to stop at the next cancellation point. The caller must
@@ -198,14 +246,12 @@ func New(opts Options) (*Orchestrator, error) {
 			if o.state.MaxTotalIntents <= 0 {
 				o.state.MaxTotalIntents = opts.MaxTotalIntents
 			}
-			o.opts.MaxRoundsHard = resolveHardRounds(o.opts.MaxRounds, opts.MaxRoundsHard)
-			o.opts.MaxTotalIntentsHard = resolveHardTotal(o.state.MaxTotalIntents, opts.MaxTotalIntentsHard)
+			resolveBudgetCaps(&o.opts, o.opts.MaxRounds, o.state.MaxTotalIntents)
 			o.emit(Event{Kind: "resume", Message: fmt.Sprintf("resuming run %s at round %d", st.RunID, st.Round)})
 			return o, nil
 		}
 	}
-	o.opts.MaxRoundsHard = resolveHardRounds(opts.MaxRounds, opts.MaxRoundsHard)
-	o.opts.MaxTotalIntentsHard = resolveHardTotal(opts.MaxTotalIntents, opts.MaxTotalIntentsHard)
+	resolveBudgetCaps(&o.opts, opts.MaxRounds, opts.MaxTotalIntents)
 	now := time.Now().UTC()
 	o.state = &State{
 		RunID:           opts.RunID,
@@ -221,6 +267,19 @@ func New(opts Options) (*Orchestrator, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// resolveBudgetCaps sets the extension ceilings. Exhaustive runs use the
+// practical ceiling so neither the round nor the intent budget can stop them;
+// normal runs derive their hard caps from the soft estimates.
+func resolveBudgetCaps(opts *Options, rounds, intents int) {
+	if opts.Exhaustive {
+		opts.MaxRoundsHard = exhaustiveBudgetCeiling
+		opts.MaxTotalIntentsHard = exhaustiveBudgetCeiling
+		return
+	}
+	opts.MaxRoundsHard = resolveHardRounds(rounds, opts.MaxRoundsHard)
+	opts.MaxTotalIntentsHard = resolveHardTotal(intents, opts.MaxTotalIntentsHard)
 }
 
 // resolveHardRounds returns the ceiling the run may extend to. An explicit hard
@@ -545,19 +604,28 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 			o.emit(Event{Kind: "error", Message: "planner: " + err.Error()})
 			return o.finish(StatusFailed, "planner: "+err.Error())
 		}
-		o.applyPlan(resp)
+		added := o.applyPlan(resp)
 
 		o.mu.Lock()
 		pending := o.countPendingLocked()
 		o.mu.Unlock()
+		coverageOK, cov := o.coverageState()
 		if resp.Done && pending == 0 {
-			reason := strings.TrimSpace(resp.Reason)
-			if reason == "" {
-				reason = "planner judged the goal met"
+			if coverageOK {
+				return o.finish(StatusDone, o.doneReason(resp.Reason, cov))
 			}
-			return o.finish(StatusDone, reason)
+			if o.deferDone(cov, added) {
+				continue
+			}
+			return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
 		}
 		if pending == 0 {
+			if o.opts.Exhaustive && !coverageOK {
+				if o.deferDone(cov, added) {
+					continue
+				}
+				return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
+			}
 			reason := strings.TrimSpace(resp.Reason)
 			if reason == "" {
 				reason = "planner proposed no actionable intents"
@@ -569,17 +637,21 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 
 		// The planner may have declared the goal met while still asking for the
 		// intents it proposed to run first. Once those are terminal, finish done
-		// instead of looping another round.
+		// instead of looping another round — but only if exhaustive coverage is
+		// complete; otherwise the next round is asked to close the backlog.
 		if resp.Done {
 			o.mu.Lock()
 			pending := o.countPendingLocked()
 			o.mu.Unlock()
 			if pending == 0 {
-				reason := strings.TrimSpace(resp.Reason)
-				if reason == "" {
-					reason = "planner judged the goal met"
+				coverageOK, cov = o.coverageState()
+				if !coverageOK {
+					if o.deferDone(cov, added) {
+						continue
+					}
+					return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
 				}
-				return o.finish(StatusDone, reason)
+				return o.finish(StatusDone, o.doneReason(resp.Reason, cov))
 			}
 		}
 
@@ -607,6 +679,73 @@ func (o *Orchestrator) finish(status, reason string) (State, error) {
 	o.mu.Unlock()
 	o.emit(Event{Kind: status, Message: reason})
 	return st, nil
+}
+
+// coverageState returns the host's source-review report and whether the run may
+// finish. A nil reporter or an unindexed/empty tree counts as complete.
+func (o *Orchestrator) coverageState() (bool, CoverageReport) {
+	if o.opts.Coverage == nil {
+		return true, CoverageReport{}
+	}
+	cov := o.opts.Coverage()
+	return cov.Complete(), cov
+}
+
+// deferDone rejects an early "done" while source files remain unreviewed. It
+// returns false after exhaustiveStallLimit consecutive rounds without new
+// intents or reviewed files, so a broken planner cannot loop forever.
+func (o *Orchestrator) deferDone(cov CoverageReport, added int) bool {
+	if !o.opts.Exhaustive {
+		return false
+	}
+	o.mu.Lock()
+	progress := added > 0 || cov.ReadFiles > o.lastReadFiles
+	if cov.ReadFiles > o.lastReadFiles {
+		o.lastReadFiles = cov.ReadFiles
+	}
+	if progress {
+		o.stallRounds = 0
+	} else {
+		o.stallRounds++
+	}
+	stall := o.stallRounds
+	o.mu.Unlock()
+
+	msg := fmt.Sprintf("done deferred: %d/%d source files reviewed; asking the planner to close the remaining backlog", cov.ReadFiles, cov.TotalFiles)
+	if cov.TotalFiles <= 0 {
+		msg = "done deferred: source coverage is still incomplete; asking the planner for more work"
+	}
+	if !progress {
+		msg += fmt.Sprintf(" (stalled round %d/%d)", stall, exhaustiveStallLimit)
+	}
+	o.emit(Event{Kind: "extend", Message: msg})
+	return stall < exhaustiveStallLimit
+}
+
+// doneReason annotates the planner's completion reason with coverage numbers.
+func (o *Orchestrator) doneReason(reason string, cov CoverageReport) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "planner judged the goal met"
+	}
+	if cov.Indexed && cov.TotalFiles > 0 {
+		reason += fmt.Sprintf(" (coverage: %d/%d source files reviewed, %d/%d lines; tested %d lines)",
+			cov.ReadFiles, cov.TotalFiles, cov.ReadLines, cov.TotalLines, cov.TestedLines)
+	}
+	return reason
+}
+
+// coverageBlockedReason explains why an exhaustive run stopped early.
+func (o *Orchestrator) coverageBlockedReason(cov CoverageReport) string {
+	reason := fmt.Sprintf("planner stopped before covering the source tree: %d/%d files reviewed", cov.ReadFiles, cov.TotalFiles)
+	if len(cov.UnreadFiles) > 0 {
+		n := len(cov.UnreadFiles)
+		if n > 5 {
+			n = 5
+		}
+		reason += "; unread: " + strings.Join(cov.UnreadFiles[:n], ", ")
+	}
+	return reason
 }
 
 // extendRounds grows the round budget by a step (up to the hard ceiling) when the
@@ -727,7 +866,9 @@ func parsePlan(text string) (planResponse, error) {
 	return resp, nil
 }
 
-func (o *Orchestrator) applyPlan(resp planResponse) {
+// applyPlan merges one planner response into the state and returns how many new
+// intents were added.
+func (o *Orchestrator) applyPlan(resp planResponse) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for _, f := range resp.Facts {
@@ -793,6 +934,7 @@ func (o *Orchestrator) applyPlan(resp planResponse) {
 		o.emit(Event{Kind: "plan", Message: fmt.Sprintf("added %d intent(s)", add)})
 	}
 	_ = o.saveLocked()
+	return add
 }
 
 func (o *Orchestrator) duplicatePendingLocked(summary string) bool {

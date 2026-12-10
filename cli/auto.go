@@ -161,6 +161,40 @@ func (h *app) workerPolicy(ask func(ctx context.Context, category, reason string
 	})
 }
 
+// coverageReport adapts the shared coverage and surface stores to the
+// orchestrator's exhaustive-mode gate. Unread/untested lists are capped so the
+// planner prompt stays bounded.
+func (h *app) coverageReport(limit int) orchestrator.CoverageReport {
+	if h == nil || h.coverage == nil {
+		return orchestrator.CoverageReport{}
+	}
+	if limit <= 0 {
+		limit = 80
+	}
+	snap := h.coverage.SnapshotWithTested(h.testedCoverageLocations())
+	rep := orchestrator.CoverageReport{
+		Indexed:     snap.Indexed,
+		TotalFiles:  len(snap.Files),
+		TotalLines:  snap.TotalLines,
+		ReadLines:   snap.ReadLines,
+		TestedLines: snap.TestedLines,
+		Truncated:   snap.Truncated,
+	}
+	for _, f := range snap.Files {
+		if f.ReadLines > 0 {
+			rep.ReadFiles++
+		} else if len(rep.UnreadFiles) < limit {
+			rep.UnreadFiles = append(rep.UnreadFiles, f.Rel)
+		}
+		if f.TestedLines > 0 {
+			rep.TestedFiles++
+		} else if len(rep.UntestedFiles) < limit {
+			rep.UntestedFiles = append(rep.UntestedFiles, f.Rel)
+		}
+	}
+	return rep
+}
+
 func (h *app) findingsForIntent(intentID string) []string {
 	items, err := h.findings.list("")
 	if err != nil {
@@ -231,7 +265,7 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 	if onEvent != nil {
 		onEvent(orchestrator.Event{
 			Kind: "budget",
-			Message: fmt.Sprintf("plan sized to the repo: %d rounds, up to %d intents (per-round count chosen by the planner)",
+			Message: fmt.Sprintf("plan sized to the repo: %d initial rounds, %d initial intents; exhaustive mode keeps planning until every source file is reviewed",
 				rounds, totalIntents),
 		})
 	}
@@ -281,6 +315,8 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 		MaxIntentsPerRound: h.cfg.AutoIntents,
 		MaxTotalIntents:    totalIntents,
 		MaxWorkers:         h.AutoWorkers(),
+		Exhaustive:         true,
+		Coverage:           func() orchestrator.CoverageReport { return h.coverageReport(80) },
 		// Reuse a configured output cap for the planner too; the orchestrator
 		// raises it further when a reasoning model returns an empty reply.
 		PlannerMaxTokens: h.cfg.MaxTokens,

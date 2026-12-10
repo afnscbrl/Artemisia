@@ -303,6 +303,40 @@ type coverageLocation struct {
 	Line int
 }
 
+// testedCoverageLocations gathers the source locations the session actually
+// tested or assessed: verified findings, mapped endpoint handlers and input
+// flows.
+func (h *app) testedCoverageLocations() []coverageLocation {
+	if h == nil {
+		return nil
+	}
+	var locs []coverageLocation
+	if h.findings != nil {
+		if items, err := h.findings.list(""); err == nil {
+			for _, f := range items {
+				locs = append(locs, coverageLocation{File: f.File, Line: f.Line})
+			}
+		}
+	}
+	if h.surface != nil {
+		if items, err := h.surface.endpoints(); err == nil {
+			for _, e := range items {
+				locs = append(locs, coverageLocation{File: e.File, Line: e.Line})
+			}
+		}
+		if items, err := h.surface.inputs(); err == nil {
+			for _, in := range items {
+				locs = append(locs, coverageLocation{File: in.File, Line: in.Line})
+				locs = append(locs, coverageLocation{File: in.SinkFile, Line: in.SinkLine})
+				for _, step := range in.Flow {
+					locs = append(locs, coverageLocation{File: step.File, Line: step.Line})
+				}
+			}
+		}
+	}
+	return locs
+}
+
 type coverageFileStat struct {
 	Rel           string
 	Dir           string

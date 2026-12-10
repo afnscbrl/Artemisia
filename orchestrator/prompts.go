@@ -33,6 +33,12 @@ Rules:
   the first intents must be source review (inventory, entrypoints, source-to-sink
   traces). Only propose dynamic tests after those traces exist, or when no source
   is available.
+- EXHAUSTIVE COVERAGE: the run continues until every indexed source file has
+  been reviewed and its attack surface assessed. Use the Codebase coverage block:
+  propose intents that review unread files and test every reachable
+  entrypoint/sink/hypothesis. Do not mark "done": true while unread source files
+  remain. For files that cannot be attacked (types, constants, assets, pure
+  config), record that conclusion in "facts" so later rounds do not repeat it.
 - POC-ONLY: RCE/SSRF/exploit intents must stop at the minimum proof. Do not
   propose persistence, reverse/bind shells, credential/data access, exfiltration,
   lateral movement or privilege escalation. SSRF proof must not fetch metadata,
@@ -117,8 +123,15 @@ func (o *Orchestrator) plannerInput() string {
 		b.WriteString(hint)
 		b.WriteString("\n\n")
 	}
+	if cov, ok := o.coverageReport(); ok {
+		writeCoverageBlock(&b, cov)
+	}
 	writeOperatorNotes(&b, o.operatorNotes())
-	fmt.Fprintf(&b, "# Round\n%d of %d\n\n", st.Round, st.MaxRounds)
+	if o.opts.Exhaustive {
+		fmt.Fprintf(&b, "# Round\n%d (exhaustive: the budget keeps growing until every source file is reviewed)\n\n", st.Round)
+	} else {
+		fmt.Fprintf(&b, "# Round\n%d of %d\n\n", st.Round, st.MaxRounds)
+	}
 	fmt.Fprintf(&b, "# Intent budget\n%d of %d intents used (the budget may grow if the work remains)\n\n", len(intents), st.MaxTotalIntents)
 
 	b.WriteString("# Intents so far\n")
@@ -153,6 +166,47 @@ func (o *Orchestrator) plannerInput() string {
 	}
 	b.WriteString("\nReturn the JSON object now.")
 	return b.String()
+}
+
+// coverageReport asks the host for the current source-review progress.
+func (o *Orchestrator) coverageReport() (CoverageReport, bool) {
+	if o.opts.Coverage == nil {
+		return CoverageReport{}, false
+	}
+	return o.opts.Coverage(), true
+}
+
+// writeCoverageBlock renders the source backlog the planner must close before
+// it is allowed to mark the goal done.
+func writeCoverageBlock(b *strings.Builder, cov CoverageReport) {
+	if !cov.Indexed || cov.TotalFiles <= 0 {
+		return
+	}
+	fmt.Fprintf(b, "# Codebase coverage\nReviewed: %d/%d source files (%d/%d lines). Tested: %d/%d files (%d lines).\n",
+		cov.ReadFiles, cov.TotalFiles, cov.ReadLines, cov.TotalLines,
+		cov.TestedFiles, cov.TotalFiles, cov.TestedLines)
+	if cov.Truncated {
+		b.WriteString("The index is truncated to a bounded sample of the tree.\n")
+	}
+	writeBacklog := func(title string, files []string) {
+		if len(files) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "%s:\n", title)
+		n := len(files)
+		if n > coverageListLimit {
+			n = coverageListLimit
+		}
+		for _, f := range files[:n] {
+			fmt.Fprintf(b, "- %s\n", f)
+		}
+		if len(files) > n {
+			fmt.Fprintf(b, "- ... and %d more\n", len(files)-n)
+		}
+	}
+	writeBacklog("Unread source files (must be reviewed before done)", cov.UnreadFiles)
+	writeBacklog("Untested source files (test them or record in facts why they cannot be attacked)", cov.UntestedFiles)
+	b.WriteString("Do not mark done while any unread source file remains. Every round must reduce this backlog.\n\n")
 }
 
 // plannerLessonQuery builds the retrieval query for the planner: goal,

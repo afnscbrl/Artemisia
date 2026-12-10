@@ -128,14 +128,19 @@ path/command wrapper.
    inventories the project and calls `RecordContext` to fill the Context tab. It
    never overwrites operator text: empty context is filled, non-empty context is
    only appended to (see `app.MergeContext`).
-2. **Budget sizing.** After recon, `engagementBudget` (`cli/budget.go`) scans the
-   target (source files/bytes, mobile package, recon context) and sizes the run:
-   round count and a **total** intent budget. The per-round intent count is left
-   to the planner (counts may differ per round). `--rounds` / `--max-intents`
-   override; `--intents` caps a round. The estimate is **soft**: when the planner
-   still has work at the cap, `Run` extends `MaxRounds` and `State.MaxTotalIntents`
-   stepwise (`extendRounds`, `applyPlan`) up to `MaxRoundsHard` /
-   `MaxTotalIntentsHard` (~3×/2×, capped) instead of stopping.
+2. **Budget sizing and exhaustive coverage.** After recon, `engagementBudget`
+   (`cli/budget.go`) scans the target (source files/bytes, mobile package, recon
+   context) and sets the *initial* round count and total intent budget. The
+   per-round intent count is left to the planner. `--rounds` / `--max-intents`
+   override the initial estimate; `--intents` caps a round. `--auto` passes
+   `Exhaustive: true` plus a `Coverage` reporter built from `coverageStore` (Read
+   tool ranges) and the findings/surface stores (tested locations). In exhaustive
+   mode `MaxRoundsHard`/`MaxTotalIntentsHard` become the practical ceiling
+   (`exhaustiveBudgetCeiling`), so `extendRounds`/`applyPlan` grow the budgets
+   until the planner finishes. An early `done` is deferred while
+   `ReadFiles < TotalFiles`; the planner input carries the reviewed/tested counts
+   and the unread/untested backlog. Three consecutive no-progress rounds end the
+   run as `blocked` with the remaining backlog.
 3. **Drain then plan.** Before each planning round, `Run` calls `runPending`
    to finish any intents still pending from earlier rounds (a resumed run, a
    manual retry, or an interrupted worker). Only then is the planner asked, so

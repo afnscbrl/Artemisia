@@ -207,7 +207,9 @@ graph server.
 - **Settle before re-planning.** Before each new round, intents still pending
   from earlier rounds (resume, a manual retry, or an interrupted worker) are
   finished first, so the planner always sees settled results.
-- **Planner** proposes intents and marks the goal done.
+- **Planner** proposes intents and marks the goal done only once every indexed
+  source file has been reviewed; early `done` replies are deferred with the
+  remaining coverage backlog.
 - **Workers** run isolated sessions with the full toolset, skills and policy;
   they record findings with `RecordFinding`.
 - **Approvals.** In an interactive TUI run, a worker guardrail request (install,
@@ -223,18 +225,23 @@ graph server.
   with the autonomous loop and is **not** sent to the planner; it has its own
   running/cancel state (`esc` cancels it first). Its messages are visually
   labeled `chat` in the log. Outside `/auto` it behaves like a normal prompt.
-- **Budgets sized to the repo:** after the recon worker fills the context, the
-  run's round count and **total** intent budget are estimated from the target's
-  size (source files/bytes, mobile package, recon context) — bigger surfaces get
-  more rounds/intents. The **number of intents per round is chosen by the
-  planner** each round (counts may differ between rounds), bounded by the total.
-  If the planner still has work when the estimate is reached, the run
-  **extends the round count and the total intent budget** stepwise, up to a hard
-  ceiling (~3× rounds / ~2× intents), and only stops when the planner finishes or
-  that ceiling is hit. Override with `--rounds N` and `--max-intents N`;
-  `--intents N` caps a single round. `--workers` (2) and `--worker-turns` (40)
-  bound concurrency/work; the **Agents** tab `−`/`+` changes workers live (1–8).
-  Ctrl-C cancels; state is saved.
+- **Exhaustive coverage budgets:** after the recon worker fills the context, the
+  run's round count and **total** intent budget are only starting estimates sized
+  from the target (source files/bytes, mobile package, recon context).
+  `--auto` runs are exhaustive: both budgets keep growing past the old 3×/2×
+  ceilings, and the planner cannot finish while any indexed source file remains
+  unread. Every round receives a **Codebase coverage** block (reviewed/tested
+  files, unread and untested backlogs) and must propose intents that close it;
+  the **number of intents per round is chosen by the planner**. Tested coverage
+  comes from findings/endpoints/input flows, so untested files are pushed into
+  the next round either for testing or for a recorded "not attackable" fact.
+  If the planner makes no progress for 3 consecutive rounds, the run stops as
+  `blocked` and reports the remaining backlog instead of looping forever.
+  `--rounds N` / `--max-intents N` set the starting estimates; `--intents N`
+  caps a single round. `--workers` (2) and `--worker-turns` (40) bound
+  concurrency/work; the **Agents** tab `−`/`+` changes workers live (1–8).
+  Ctrl-C cancels; state is saved. "Exhausting all vulnerability possibilities"
+  remains a planner judgment guided by the coverage backlogs, not a formal proof.
 - **RSI in the loop:** the planner receives lessons retrieved for the current
   goal, and each worker runs a `SearchLessons` step for its intent before acting.
   Each finished intent is recorded as a direction, and repeated dead-ends adopt a

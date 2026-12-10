@@ -63,9 +63,9 @@ Flags:
 	prompt := fs.String("p", "", "run a single prompt and exit")
 	goal := fs.String("goal", "", "goal for --auto (alias for -p)")
 	auto := fs.Bool("auto", false, "run the planner/worker loop instead of one chat turn (needs -p/--goal)")
-	rounds := fs.Int("rounds", 0, "autonomous loop: max planning rounds (0 = sized to the repo)")
+	rounds := fs.Int("rounds", 0, "autonomous loop: initial planning-round budget (0 = sized to the repo; exhaustive runs keep extending it until coverage is complete)")
 	intents := fs.Int("intents", 0, "autonomous loop: cap new intents per round (0 = planner decides each round)")
-	maxIntents := fs.Int("max-intents", 0, "autonomous loop: total intent budget (0 = sized to the repo)")
+	maxIntents := fs.Int("max-intents", 0, "autonomous loop: initial total intent budget (0 = sized to the repo; exhaustive runs keep extending it)")
 	workers := fs.Int("workers", 0, "autonomous loop: concurrent workers")
 	workerTurns := fs.Int("worker-turns", 0, "autonomous loop: max turns per worker")
 	var scopeList, egressList, pathList stringList

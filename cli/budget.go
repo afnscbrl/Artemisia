@@ -54,11 +54,12 @@ func scanRepo(root string) repoProfile {
 	return p
 }
 
-// engagementBudget sizes the autonomous run to the target: more rounds and a
-// larger total intent budget for bigger surfaces. The per-round intent count is
-// NOT fixed here — the planner chooses what each round needs (each round may
-// differ), bounded by the total. An explicit --rounds / --max-intents overrides
-// the estimate.
+// engagementBudget sizes the initial autonomous run to the target: more rounds
+// and a larger total intent budget for bigger surfaces. Exhaustive mode grows
+// both budgets until every source file is reviewed, so these are starting
+// estimates, not stop conditions. The per-round intent count is NOT fixed here —
+// the planner chooses what each round needs. An explicit --rounds /
+// --max-intents overrides the initial estimate.
 func engagementBudget(root, contextText string, overrideRounds, overrideTotal int) (rounds, total int) {
 	p := scanRepo(root)
 	contextLines := strings.Count(contextText, "\n")

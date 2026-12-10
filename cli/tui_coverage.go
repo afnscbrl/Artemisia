@@ -11,31 +11,7 @@ func (m *tuiModel) testedLocations() []coverageLocation {
 	if m == nil || m.app == nil {
 		return nil
 	}
-	var locs []coverageLocation
-	if m.app.findings != nil {
-		if items, err := m.app.findings.list(""); err == nil {
-			for _, f := range items {
-				locs = append(locs, coverageLocation{File: f.File, Line: f.Line})
-			}
-		}
-	}
-	if m.app.surface != nil {
-		if items, err := m.app.surface.endpoints(); err == nil {
-			for _, e := range items {
-				locs = append(locs, coverageLocation{File: e.File, Line: e.Line})
-			}
-		}
-		if items, err := m.app.surface.inputs(); err == nil {
-			for _, in := range items {
-				locs = append(locs, coverageLocation{File: in.File, Line: in.Line})
-				locs = append(locs, coverageLocation{File: in.SinkFile, Line: in.SinkLine})
-				for _, step := range in.Flow {
-					locs = append(locs, coverageLocation{File: step.File, Line: step.Line})
-				}
-			}
-		}
-	}
-	return locs
+	return m.app.testedCoverageLocations()
 }
 
 func (m *tuiModel) renderCodeRead() string {

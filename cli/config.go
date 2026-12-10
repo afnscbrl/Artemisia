@@ -95,10 +95,11 @@ func defaultConfig() Config {
 		Permission:       "default",
 		RSIMode:          "auto",
 		RSIStore:         filepath.Join(home, ".artemisia", "lessons.jsonl"),
-		// 0 = size the run to the repository (auto); set flags to override.
+		// 0 = size the run to the repository (auto). These are initial budgets:
+		// exhaustive runs keep extending them until every source file is reviewed.
 		AutoRounds:      0,
 		AutoIntents:     0, // 0 = no per-round intent limit; the planner decides each round
-		AutoMaxIntents:  0, // 0 = total intent budget sized from the repo
+		AutoMaxIntents:  0, // 0 = initial total intent budget sized from the repo
 		AutoWorkers:     2,
 		AutoWorkerTurns: 40,
 		Noise:           "off",
