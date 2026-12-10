@@ -1,0 +1,76 @@
+# Hardened Docker Compose service for the Artemisia CLI/TUI harness.
+#
+# Usage:
+#   printf 'ARTEMISIA_UID=%s\nARTEMISIA_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+#   mkdir -p .container/work .container/data
+#   docker compose build
+#   docker compose run --rm artemisia                 # interactive TUI
+#   docker compose run --rm artemisia -p "audit ./src" --yes
+#
+# Put model credentials in .env.container (gitignored) or export them; they are
+# forwarded at runtime and never baked into the image.
+
+name: artemisia
+
+services:
+  artemisia:
+    build:
+      context: .
+      args:
+        VERSION: ${ARTEMISIA_VERSION:-dev}
+        EXTRA_PACKAGES: ${ARTEMISIA_EXTRA_PACKAGES:-}
+    image: ${ARTEMISIA_IMAGE:-artemisia:local}
+    stdin_open: true
+    tty: true
+
+    # Never run as root. Match your host UID/GID (see .env above) so the bind
+    # mounts stay writable without chowning them to the image user.
+    user: "${ARTEMISIA_UID:-10001}:${ARTEMISIA_GID:-10001}"
+
+    # Hardening: immutable root filesystem, no capabilities, no privilege gain,
+    # stock seccomp profile, bounded scheduling and memory.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: ${ARTEMISIA_PIDS_LIMIT:-512}
+    mem_limit: ${ARTEMISIA_MEMORY:-4g}
+    cpus: ${ARTEMISIA_CPUS:-2}
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+
+    # Only the target tree (/work) and the artifact directory (/data) are
+    # writable. Do not mount the Docker socket, HOME or credentials here.
+    working_dir: /work
+    volumes:
+      - ${ARTEMISIA_WORK_DIR:-./.container/work}:/work
+      - ${ARTEMISIA_DATA_DIR:-./.container/data}:/data
+
+    environment:
+      - HOME=/data/home
+      - ARTEMISIA_SESSIONS_DIR=/data/sessions
+      - ARTEMISIA_RSI_STORE=/data/rsi/lessons.jsonl
+      - TERM
+      # Forwarded only when set in the host environment / .env.container.
+      - ARTEMISIA_LLM_PROVIDER
+      - ARTEMISIA_LLM_MODEL
+      - ARTEMISIA_LLM_BASE_URL
+      - ARTEMISIA_LLM_API_KEY
+      - ARTEMISIA_PROXY
+      - ARTEMISIA_PROXY_CA
+      - ARTEMISIA_LLM_PROXY
+      - ARTEMISIA_SCOPE
+      - ARTEMISIA_ALLOW_EGRESS
+      - ARTEMISIA_PERMISSION
+      - ARTEMISIA_NOISE_PROFILE
+      - ANTHROPIC_API_KEY
+      - OPENAI_API_KEY
+      - OPENCODE_API_KEY
+
+    env_file:
+      - path: .env.container
+        required: false
+
+    restart: "no"

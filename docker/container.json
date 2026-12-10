@@ -1,0 +1,16 @@
+{
+  "_comment": "Container defaults for the database-free Artemisia harness. Override with flags or ARTEMISIA_* environment variables. Never put API keys in this file; pass them at runtime.",
+  "sessions_dir": "/data/sessions",
+  "skills_dir": "/opt/artemisia/skills",
+  "rsi_store": "/data/rsi/lessons.jsonl",
+  "sandbox": "auto",
+  "noise": "off",
+  "web_search": false,
+  "allow_secrets": false,
+  "allow_install": false,
+  "allow_dangerous": false,
+  "allow_host_control": false,
+  "allow_raw_network": false,
+  "allow_inline_code": false,
+  "allow_all_egress": false
+}

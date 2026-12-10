@@ -29,16 +29,18 @@ This tree contains **only the harness/TUI**:
 - `skills` — procedure packs loaded at runtime.
 - `docs` / `scripts` — supporting notes and helper scripts.
 
-The legacy PostgreSQL web UI, JSON API, Docker images, browser extension and CI
-pipelines are intentionally absent.
+The legacy PostgreSQL web UI, JSON API, legacy web-server Docker images, browser
+extension and CI pipelines are intentionally absent. A hardened container image
+for this CLI harness is provided — see [`docs/container.md`](docs/container.md).
 
 ## Requirements
 
-- Go 1.26+ to build from source.
+- Go 1.26+ to build from source, or Docker to use the hardened container.
 - An LLM API key (Anthropic, OpenAI, or any OpenAI-compatible endpoint).
 
 Bash and file tools run with your user's privileges, like any local agent
-harness. Use a disposable container or VM when assessing untrusted targets.
+harness. Use a disposable container or VM when assessing untrusted targets; the
+bundled container image is the supported way to do that.
 
 ## Build
 
@@ -49,6 +51,30 @@ go build -o artemisia ./cmd/artemisia
 ./build.sh --target linux/amd64
 ARTEMISIA_BUILD_VERSION=v1.0.0 ./build.sh
 ```
+
+### Hardened container
+
+```bash
+export ANTHROPIC_API_KEY=...
+./scripts/container.sh                          # TUI, current dir mounted at /work
+./scripts/container.sh -p "audit ./src" --yes   # one-shot
+ARTEMISIA_SHELL=1 ./scripts/container.sh        # shell inside the container
+
+ARTEMISIA_WORK_DIR=./target ./scripts/container.sh   # pick the target tree
+ARTEMISIA_REBUILD=1 ARTEMISIA_EXTRA_PACKAGES="nmap sqlmap" ./scripts/container.sh
+
+# Compose alternative (set ARTEMISIA_UID/GID in .env first; see docs/container.md)
+docker compose run --rm artemisia
+```
+
+The image runs as a non-root user with a read-only root filesystem, all Linux
+capabilities dropped, `no-new-privileges`, a noexec `/tmp` and CPU/memory/PID
+limits. Only the target tree (`/work`) and the artifact directory (`/data`,
+persisted in `./.container/data`) are writable, and API keys are passed at
+runtime — never baked into the image. It ships mobile (`apktool`, `jadx`, `adb`,
+`frida`, `objection`), browser (Chromium + Playwright CLI) and pip tooling by
+default; extra scanners are opt-in. Details, threat model, shell usage, toolset
+extension and network guidance are in [`docs/container.md`](docs/container.md).
 
 ## Quick start
 
@@ -72,6 +98,9 @@ Ctrl-D exits the plain REPL.
 ./artemisia --resume <session-id>
 ./artemisia --session <session-id>       # resumes if the transcript exists
 ```
+
+The same commands work in the container: prefix them with
+`./scripts/container.sh` (see [Hardened container](#hardened-container)).
 
 `--session <id>` uses that id for a new session, or resumes it when the
 transcript already exists. `--resume <id>` remains the explicit resume form; the

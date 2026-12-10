@@ -1,0 +1,30 @@
+.git
+.gitignore
+.gitattributes
+.github
+.idea
+.vscode
+
+# local build products and secrets — never part of the build context
+artemisia
+artemisia.new
+artemisia.old
+artemisia.json
+dist
+*.exe
+.env
+.env.*
+.artemisia
+sessions
+.container
+data
+work
+
+# not needed by the image build
+docs
+scripts
+README.md
+LICENSE
+__pycache__
+*.pyc
+*.pyo

@@ -105,7 +105,7 @@ fi
 
 if command -v shellcheck >/dev/null 2>&1; then
   run_step "shellcheck" shellcheck -S warning \
-    build.sh scripts/verify.sh scripts/extract-changelog-section.sh \
+    build.sh scripts/verify.sh scripts/container.sh scripts/extract-changelog-section.sh \
     scripts/test-extract-changelog-section.sh
 else
   printf 'note: shellcheck is not installed; skipping the shellcheck step\n'

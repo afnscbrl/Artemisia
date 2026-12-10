@@ -4,6 +4,7 @@
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — code-level map of the database-free harness.
 - [`rsi-lessons.md`](rsi-lessons.md) — evidence-gated lesson memory.
+- [`container.md`](container.md) — hardened container image, usage and threat model.
 
 ## Legacy (removed product — historical only)
 
