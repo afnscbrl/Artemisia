@@ -132,14 +132,27 @@ func (m *tuiModel) skillCommand(args string) {
 func (m *tuiModel) renderMCP() string {
 	var b strings.Builder
 	statuses := m.app.mcp.Statuses()
-	fmt.Fprintf(&b, "%s  %s\n\n", stHeading.Render("MCP servers"), stMuted.Render(fmt.Sprintf("%d configured", len(statuses))))
+	enabled := 0
+	for _, st := range statuses {
+		if st.Enabled {
+			enabled++
+		}
+	}
+	fmt.Fprintf(&b, "%s  %s\n\n", stHeading.Render("MCP servers"), stMuted.Render(fmt.Sprintf("%d configured · %d enabled", len(statuses), enabled)))
 	if len(statuses) == 0 {
 		b.WriteString(stMuted.Render("No MCP servers configured. Add \"mcp_servers\" to artemisia.json or pass --mcp-config <file>."))
 		return b.String()
 	}
-	fmt.Fprintf(&b, "%-20s %-10s %-6s %s\n", "NAME", "STATUS", "TOOLS", "COMMAND")
+	cursor := m.mcpCursor
+	if cursor >= len(statuses) {
+		cursor = len(statuses) - 1
+	}
+	if cursor < 0 {
+		cursor = 0
+	}
+	fmt.Fprintf(&b, "  %-20s %-10s %-6s %s\n", "NAME", "STATUS", "TOOLS", "COMMAND")
 	b.WriteString(stMuted.Render(strings.Repeat("─", maxInt(20, m.viewport.Width-2))) + "\n")
-	for _, st := range statuses {
+	for i, st := range statuses {
 		status := "loaded"
 		if !st.Enabled {
 			status = "disabled"
@@ -147,12 +160,18 @@ func (m *tuiModel) renderMCP() string {
 			status = "error"
 		}
 		cmd := strings.TrimSpace(st.Command + " " + strings.Join(st.Args, " "))
-		fmt.Fprintf(&b, "%-20s %-10s %-6d %s\n",
+		line := fmt.Sprintf("%-20s %-10s %-6d %s",
 			truncate(st.Name, 20), status, st.Tools, truncate(cmd, 60))
-		if st.Err != "" {
+		if i == cursor {
+			b.WriteString(stAccent.Render("› ") + stAccent.Render(line) + "\n")
+		} else {
+			b.WriteString("  " + line + "\n")
+		}
+		if st.Err != "" && st.Err != "disabled" {
 			fmt.Fprintf(&b, "  %s\n", stMuted.Render(truncate(st.Err, m.viewport.Width-4)))
 		}
 	}
+	b.WriteString("\n" + stMuted.Render("↑/↓: select · enter/space: enable/disable for this session · servers disabled at startup need a session restart"))
 	return b.String()
 }
 

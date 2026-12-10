@@ -193,7 +193,18 @@ func (c *coverageStore) addRangeLocked(abs string, start, end int) {
 	if start > f.lines || end < start {
 		return
 	}
-	ranges := append(c.readRanges[abs], lineRange{start: start, end: end})
+	c.readRanges[abs] = mergeLineRanges(c.readRanges[abs], start, end)
+}
+
+// mergeLineRanges adds one range and returns the sorted, non-overlapping union.
+func mergeLineRanges(ranges []lineRange, start, end int) []lineRange {
+	if start < 1 {
+		start = 1
+	}
+	if end < start {
+		return ranges
+	}
+	ranges = append(ranges, lineRange{start: start, end: end})
 	sort.Slice(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
 	merged := ranges[:0]
 	for _, r := range ranges {
@@ -205,7 +216,7 @@ func (c *coverageStore) addRangeLocked(abs string, start, end int) {
 			merged[len(merged)-1].end = r.end
 		}
 	}
-	c.readRanges[abs] = merged
+	return merged
 }
 
 func (c *coverageStore) resolve(path string) string {
@@ -285,46 +296,77 @@ func (c *coverageStore) appendEventLocked(file string, start, end int) {
 	_, _ = fh.Write(append(b, '\n'))
 }
 
+// coverageLocation is a source location that was tested/assessed (a finding, an
+// endpoint handler or a step of an input flow).
+type coverageLocation struct {
+	File string
+	Line int
+}
+
 type coverageFileStat struct {
-	Rel       string
-	Dir       string
-	Lines     int
-	ReadLines int
-	Percent   float64
+	Rel           string
+	Dir           string
+	Lines         int
+	ReadLines     int
+	TestedLines   int
+	Percent       float64
+	TestedPercent float64
 }
 
 type coverageDirStat struct {
-	Rel       string
-	Lines     int
-	ReadLines int
-	Percent   float64
+	Rel           string
+	Lines         int
+	ReadLines     int
+	TestedLines   int
+	Percent       float64
+	TestedPercent float64
 }
 
 type coverageSnapshot struct {
-	Indexed    bool
-	Truncated  bool
-	WorkDir    string
-	TotalLines int
-	ReadLines  int
-	Percent    float64
-	Files      []coverageFileStat
-	Dirs       []coverageDirStat
+	Indexed       bool
+	Truncated     bool
+	WorkDir       string
+	TotalLines    int
+	ReadLines     int
+	TestedLines   int
+	Percent       float64
+	TestedPercent float64
+	Files         []coverageFileStat
+	Dirs          []coverageDirStat
 }
 
-func coveragePercent(read, total int) float64 {
+func coveragePercent(n, total int) float64 {
 	if total <= 0 {
 		return 0
 	}
-	return 100 * float64(read) / float64(total)
+	return 100 * float64(n) / float64(total)
 }
 
 func (c *coverageStore) Snapshot() coverageSnapshot {
+	return c.SnapshotWithTested(nil)
+}
+
+// SnapshotWithTested is Snapshot plus tested-line coverage derived from the
+// given source locations (recorded findings, endpoints and input flows).
+func (c *coverageStore) SnapshotWithTested(locations []coverageLocation) coverageSnapshot {
 	if c == nil {
 		return coverageSnapshot{}
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	snap := coverageSnapshot{Indexed: c.indexed, Truncated: c.truncated, WorkDir: c.workDir}
+	testedByFile := map[string][]lineRange{}
+	for _, loc := range locations {
+		if loc.Line < 1 || strings.TrimSpace(loc.File) == "" {
+			continue
+		}
+		abs := c.resolve(loc.File)
+		f := c.files[abs]
+		if abs == "" || f == nil || f.lines <= 0 || loc.Line > f.lines {
+			continue
+		}
+		testedByFile[abs] = mergeLineRanges(testedByFile[abs], loc.Line, loc.Line)
+	}
 	files := append([]string(nil), c.order...)
 	sort.Strings(files)
 	dirTotals := map[string]coverageDirStat{}
@@ -340,10 +382,19 @@ func (c *coverageStore) Snapshot() coverageSnapshot {
 		if read > f.lines {
 			read = f.lines
 		}
+		tested := 0
+		for _, r := range testedByFile[abs] {
+			tested += r.end - r.start + 1
+		}
+		if tested > f.lines {
+			tested = f.lines
+		}
 		snap.TotalLines += f.lines
 		snap.ReadLines += read
+		snap.TestedLines += tested
 		snap.Files = append(snap.Files, coverageFileStat{
-			Rel: f.rel, Dir: f.dir, Lines: f.lines, ReadLines: read, Percent: coveragePercent(read, f.lines),
+			Rel: f.rel, Dir: f.dir, Lines: f.lines, ReadLines: read, TestedLines: tested,
+			Percent: coveragePercent(read, f.lines), TestedPercent: coveragePercent(tested, f.lines),
 		})
 		dir := f.dir
 		for {
@@ -351,6 +402,7 @@ func (c *coverageStore) Snapshot() coverageSnapshot {
 			d.Rel = dir
 			d.Lines += f.lines
 			d.ReadLines += read
+			d.TestedLines += tested
 			dirTotals[dir] = d
 			if dir == "." || dir == "" || dir == "/" {
 				break
@@ -363,8 +415,10 @@ func (c *coverageStore) Snapshot() coverageSnapshot {
 		}
 	}
 	snap.Percent = coveragePercent(snap.ReadLines, snap.TotalLines)
+	snap.TestedPercent = coveragePercent(snap.TestedLines, snap.TotalLines)
 	for _, d := range dirTotals {
 		d.Percent = coveragePercent(d.ReadLines, d.Lines)
+		d.TestedPercent = coveragePercent(d.TestedLines, d.Lines)
 		snap.Dirs = append(snap.Dirs, d)
 	}
 	sort.Slice(snap.Dirs, func(i, j int) bool { return snap.Dirs[i].Rel < snap.Dirs[j].Rel })

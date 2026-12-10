@@ -291,6 +291,7 @@ type tuiModel struct {
 	inputs      []Input
 	inputCursor int
 	skillCursor int
+	mcpCursor   int
 
 	asks      []*askItem
 	askCursor int
@@ -723,6 +724,45 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "a":
 			m.openSkillEditor()
+			return m, nil
+		}
+	}
+
+	if m.active == tabMCP {
+		statuses := m.app.mcp.Statuses()
+		switch key {
+		case "up", "k":
+			if m.mcpCursor > 0 {
+				m.mcpCursor--
+			}
+			m.refreshViewport()
+			return m, nil
+		case "down", "j":
+			if m.mcpCursor < len(statuses)-1 {
+				m.mcpCursor++
+			}
+			m.refreshViewport()
+			return m, nil
+		case "enter", " ", "t":
+			if len(statuses) > 0 {
+				if m.mcpCursor >= len(statuses) {
+					m.mcpCursor = len(statuses) - 1
+				}
+				if m.mcpCursor < 0 {
+					m.mcpCursor = 0
+				}
+				name := statuses[m.mcpCursor].Name
+				enabled, err := m.app.ToggleMCP(name)
+				switch {
+				case err != nil:
+					m.appendActivity("mcp: " + err.Error())
+				case enabled:
+					m.appendActivity("mcp enabled: " + name)
+				default:
+					m.appendActivity("mcp disabled: " + name)
+				}
+				m.refreshViewport()
+			}
 			return m, nil
 		}
 	}

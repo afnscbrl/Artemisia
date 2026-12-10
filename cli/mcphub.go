@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,6 +69,14 @@ type mcpRuntime struct {
 	mu       sync.Mutex
 	statuses []mcpStatus
 	closers  []io.Closer
+	// enabled gates tool calls per loaded server; toggling it through the MCP
+	// tab disables/re-enables a server for the rest of the session without
+	// dropping its registered tools (the tool schemas stay advertised).
+	enabled map[string]bool
+	// loaded records servers whose process and tools were started at session
+	// build time. Servers disabled or failing at startup cannot be enabled live
+	// because new tools cannot be registered into a running agent session.
+	loaded map[string]bool
 }
 
 func (r *mcpRuntime) Statuses() []mcpStatus {
@@ -77,6 +86,46 @@ func (r *mcpRuntime) Statuses() []mcpStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]mcpStatus(nil), r.statuses...)
+}
+
+// Toggle flips the live enable state of a configured server. It returns the new
+// state. Only servers loaded at startup can be toggled; a server that was
+// disabled or failed at startup needs a session restart.
+func (r *mcpRuntime) Toggle(name string) (bool, error) {
+	if r == nil {
+		return false, errors.New("MCP servers are not available")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	idx := -1
+	for i := range r.statuses {
+		if r.statuses[i].Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false, fmt.Errorf("unknown MCP server %q", name)
+	}
+	if !r.loaded[name] {
+		return false, fmt.Errorf("MCP server %q was not loaded at startup; restart the session to load it", name)
+	}
+	r.enabled[name] = !r.enabled[name]
+	r.statuses[idx].Enabled = r.enabled[name]
+	if r.enabled[name] {
+		r.statuses[idx].Err = ""
+	}
+	return r.enabled[name], nil
+}
+
+// isEnabled reports whether calls to a server's tools may proceed.
+func (r *mcpRuntime) isEnabled(name string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.enabled[name]
 }
 
 func (r *mcpRuntime) Close() {
@@ -96,7 +145,7 @@ func (r *mcpRuntime) Close() {
 // row for the MCP tab. A failing server is reported but never aborts the session.
 // baseEnv is the scrubbed environment handed to every server.
 func loadMCP(servers map[string]MCPServer, baseEnv []string) (*mcpRuntime, []tool.CoreTool) {
-	rt := &mcpRuntime{}
+	rt := &mcpRuntime{enabled: map[string]bool{}, loaded: map[string]bool{}}
 	if len(servers) == 0 {
 		return rt, nil
 	}
@@ -139,7 +188,33 @@ func loadMCP(servers map[string]MCPServer, baseEnv []string) (*mcpRuntime, []too
 		st.Tools = len(ts)
 		rt.statuses = append(rt.statuses, st)
 		rt.closers = append(rt.closers, client)
-		tools = append(tools, ts...)
+		rt.loaded[name] = true
+		rt.enabled[name] = true
+		for _, t := range ts {
+			tools = append(tools, &mcpGateTool{CoreTool: t, rt: rt, server: name})
+		}
 	}
 	return rt, tools
+}
+
+// mcpGateTool refuses calls to a server that the operator disabled in the MCP
+// tab. Everything else (name, schema, permissions) delegates to the wrapped
+// MCP tool so it stays discoverable and can be re-enabled instantly.
+type mcpGateTool struct {
+	tool.CoreTool
+	rt     *mcpRuntime
+	server string
+}
+
+func (g *mcpGateTool) AcceptsRawInput() bool {
+	r, ok := g.CoreTool.(interface{ AcceptsRawInput() bool })
+	return ok && r.AcceptsRawInput()
+}
+
+func (g *mcpGateTool) Call(ctx context.Context, input json.RawMessage, tc *tool.ToolContext) (tool.Result, error) {
+	if !g.rt.isEnabled(g.server) {
+		return tool.Errorf(fmt.Sprintf(
+			"MCP server %q is disabled for this session; enable it in the MCP tab and retry", g.server)), nil
+	}
+	return g.CoreTool.Call(ctx, input, tc)
 }

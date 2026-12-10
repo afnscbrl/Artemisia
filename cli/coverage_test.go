@@ -101,3 +101,56 @@ func TestCoveragePersistsAcrossResume(t *testing.T) {
 		t.Fatalf("reloaded coverage = %+v", snap)
 	}
 }
+
+func TestCoverageSnapshotTestedLocations(t *testing.T) {
+	dir := t.TempDir()
+	writeCoverageFile(t, filepath.Join(dir, "a.go"), 10)
+	writeCoverageFile(t, filepath.Join(dir, "sub", "b.go"), 20)
+	c := newCoverageStore(dir)
+	c.RecordRead("a.go", 1, 10)
+
+	snap := c.SnapshotWithTested([]coverageLocation{
+		{File: "a.go", Line: 2},
+		{File: filepath.Join(dir, "a.go"), Line: 2}, // duplicate, must not double count
+		{File: "a.go", Line: 5},
+		{File: "sub/b.go", Line: 1},
+		{File: "a.go", Line: 0},       // invalid
+		{File: "missing.go", Line: 1}, // unknown file
+	})
+	if snap.TestedLines != 3 || snap.TotalLines != 30 || math.Abs(snap.TestedPercent-10) > 0.01 {
+		t.Fatalf("tested totals = %+v", snap)
+	}
+	if snap.ReadLines != 10 || math.Abs(snap.Percent-33.333) > 1 {
+		t.Fatalf("read totals changed = %+v", snap)
+	}
+	var a, b coverageFileStat
+	for _, f := range snap.Files {
+		switch f.Rel {
+		case "a.go":
+			a = f
+		case "sub/b.go":
+			b = f
+		}
+	}
+	if a.TestedLines != 2 || math.Abs(a.TestedPercent-20) > 0.01 {
+		t.Fatalf("a.go tested = %+v", a)
+	}
+	if b.TestedLines != 1 || math.Abs(b.TestedPercent-5) > 0.01 {
+		t.Fatalf("b.go tested = %+v", b)
+	}
+	var root, sub coverageDirStat
+	for _, d := range snap.Dirs {
+		switch d.Rel {
+		case ".":
+			root = d
+		case "sub":
+			sub = d
+		}
+	}
+	if math.Abs(root.TestedPercent-10) > 0.01 || math.Abs(sub.TestedPercent-5) > 0.01 {
+		t.Fatalf("folder tested root=%+v sub=%+v", root, sub)
+	}
+	if plain := c.Snapshot(); plain.TestedLines != 0 || plain.TestedPercent != 0 {
+		t.Fatalf("plain snapshot should not report tested lines: %+v", plain)
+	}
+}

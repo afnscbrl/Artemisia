@@ -316,9 +316,25 @@ func TestTUICodeReadCoverageTab(t *testing.T) {
 	writeCoverageFile(t, path, 10)
 	h.coverage = newCoverageStore(h.cfg.WorkingDir)
 	h.coverage.RecordRead(path, 1, 5)
+
+	// Tested locations come from findings, endpoint handlers and input flows.
+	if _, err := h.findings.add(Finding{Title: "IDOR", Severity: "high", File: "a.go", Line: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.surface.addEndpoint(Endpoint{Method: "GET", Path: "/a", File: "a.go", Line: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.surface.addInput(Input{
+		Name: "id", Direction: "direct", File: "a.go", Line: 7,
+		SinkFile: "a.go", SinkLine: 9,
+		Flow: []FlowStep{{File: "a.go", Line: 6}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	m.setTab(tabCodeRead)
 	view := m.View()
-	for _, want := range []string{"Code read coverage", "TOTAL", "50.0%", "a.go", "By folder", "By file"} {
+	for _, want := range []string{"Code read & test coverage", "TOTAL", "read 50.0%", "tested 40.0%", "TESTED%", "a.go", "By folder", "By file"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("code read tab missing %q:\n%s", want, view)
 		}

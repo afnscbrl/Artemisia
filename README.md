@@ -137,9 +137,9 @@ The same agent loop is observed through tabs:
 | **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup |
 | **Guardrails** | sandbox, noise, egress proxy/scope, writable/read roots (editable) |
 | **Skills** | loaded skills, blocked state, session usage and operator-added ephemeral skills; `↑/↓` select, `b` block/unblock selected, `B` block/unblock all, `a` add |
-| **MCP** | configured Model Context Protocol servers, load status and exposed tool counts |
+| **MCP** | configured Model Context Protocol servers, load status and exposed tool counts; select and press `Enter`/`space` to enable/disable a loaded server for the session |
 | **RSI** | lessons, support, status and store path |
-| **Code Read** | percentage of source lines read by the Read tool: total, by folder and by file |
+| **Code Read** | read coverage (Read tool) and tested coverage (finding/endpoint/input-flow locations): total, by folder and by file |
 | **Activity** | tool/planner/RSI event log, newest first |
 
 Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scroll,
@@ -154,11 +154,14 @@ in-place — the live session and workers pick it up on the next call),
 `/help`.
 
 The **Code Read** tab tracks successful `Read` tool calls on source files
-(including offset/limit ranges) and reports line coverage for the whole tree,
-each folder and each file. Coverage events are persisted per session
-(`coverage.jsonl`) and survive resume. Reads performed through Grep or Bash are
-not counted; use the tab to identify unreviewed source before calling an audit
-complete.
+(including offset/limit ranges) and reports read coverage for the whole tree,
+each folder and each file. It also shows a **TESTED** column: source lines cited
+by recorded findings (file:line), mapped endpoint handlers and input source-to-
+sink flow steps — the code the session actually tested/assessed, not just read.
+Read coverage events are persisted per session (`coverage.jsonl`) and survive
+resume; tested coverage is derived from the session's findings/endpoints/inputs
+stores. Reads performed through Grep or Bash are not counted; use both columns to
+identify unreviewed and untested source before calling an audit complete.
 
 `/provider` lists the switchable profiles (built-ins `opencode` and `codex`, plus
 any `providers` configured in `artemisia.json`). `/model <id>` changes the model
@@ -491,10 +494,15 @@ or pass a Claude-style config file:
 
 The **MCP** tab shows each configured server, its load status, error (if any) and
 the number of tools it exposed. A failing server is reported but never aborts the
-session. MCP servers are trusted host processes: their environment is scrubbed
-(only the server's configured `env` entries are added), but their tools are not
-wrapped by the command, path or egress guardrails. Configure only servers you
-trust, and prefer the sandboxed built-in tools for untrusted targets.
+session. Select a server with `↑`/`↓` and press `Enter`/`space` to disable or
+re-enable it for the current session: the tools stay advertised but calls return
+a clear "disabled" error until it is enabled again. Servers that were disabled or
+failed at startup need a session restart, because new tools cannot be registered
+into a running agent session. MCP servers are trusted host processes: their
+environment is scrubbed (only the server's configured `env` entries are added),
+but their tools are not wrapped by the command, path or egress guardrails.
+Configure only servers you trust, and prefer the sandboxed built-in tools for
+untrusted targets.
 
 ## RSI memory
 

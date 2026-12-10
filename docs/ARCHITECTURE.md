@@ -21,7 +21,7 @@ files on disk:
   retests.jsonl             # retest verdicts
   endpoints.jsonl           # mapped endpoints
   inputs.jsonl              # mapped inputs + source-to-sink flow
-  coverage.jsonl            # Read-tool source coverage events
+  coverage.jsonl            # Read-tool source coverage events (tested coverage is derived from findings/endpoints/inputs)
   orchestration.json        # planner/worker state (atomic tmp+rename)
   http/*.exchange.txt       # captured HTTP exchanges
   tool-output/              # spilled oversized tool output

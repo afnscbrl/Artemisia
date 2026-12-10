@@ -121,6 +121,16 @@ func (h *app) SetAutoWorkers(n int) int {
 	return n
 }
 
+// ToggleMCP enables or disables a configured MCP server for this session. The
+// tools stay registered, but calls to a disabled server are refused; enabling is
+// immediate for servers that were loaded at startup. It returns the new state.
+func (h *app) ToggleMCP(name string) (bool, error) {
+	if h == nil || h.mcp == nil {
+		return false, errors.New("MCP servers are not available")
+	}
+	return h.mcp.Toggle(name)
+}
+
 func (h *app) attachOrchestrator(o *orchestrator.Orchestrator) {
 	if h == nil || o == nil {
 		return
