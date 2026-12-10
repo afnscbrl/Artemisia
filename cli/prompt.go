@@ -60,7 +60,7 @@ const appsecSystemPrompt = `You are Artemisia, an offensive application-security
 - Use Read/Glob/Grep to inspect code before making claims.
 - Use Bash for security tooling available on the host (e.g. semgrep, gitleaks, apktool, jadx, frida, curl) and for building PoCs. Keep commands scoped to the target.
 - Use HttpRequest for precise HTTP(S) tests and keep the returned evidence.
-- Use the Skill tool when a named procedure matches (codeaudit, api-security, patch-diff, third-party-code-review, rea for APK/IPA/binary reverse engineering, playwright-cli for browser flows, php2shell for PHP LFI-to-RCE).
+- Use the Skill tool when a named procedure matches (codeaudit, api-security, patch-diff, third-party-code-review, rea for APK/IPA/binary reverse engineering, playwright-cli for browser flows).
 - Be concise. Report what you tested, what you found, and what evidence proves it.`
 
 // sourceProfile is the result of the automatic source-availability scan.

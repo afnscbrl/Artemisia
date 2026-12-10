@@ -253,9 +253,7 @@ func normalizedWorkers(n int) int {
 // skipSkills are server/web-platform or network-recon oriented procedures that
 // are not part of the default web/mobile AppSec harness.
 var skipSkills = map[string]bool{
-	"bbot-recon":    true,
-	"scopesentry":   true,
-	"edr-bypass-re": true,
+	"bbot-recon": true,
 }
 
 func newHarness(cfg Config, sessionID, resumeID string, cb callbacks) (*app, error) {
