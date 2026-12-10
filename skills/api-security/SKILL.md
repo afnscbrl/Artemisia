@@ -5,7 +5,7 @@ description: "Invoke this skill when the task is authorized offensive testing of
 
 # API Security Testing (REST, GraphQL, WebSocket, SOAP)
 
-This is the hunting counterpart of api-recon. api-recon maps the API surface and stops; this skill attacks the mapped surface under an authorized engagement. The standing finding quality gates and the adversarial gate in your system prompt apply throughout, and an access-control finding only exists once a second account or role has proven the boundary is real.
+This skill attacks a mapped API surface under an authorized engagement, or starts with the discovery phase below when no map exists yet. The standing finding quality gates and the adversarial gate in your system prompt apply throughout, and an access-control finding only exists once a second account or role has proven the boundary is real.
 
 Attribution: adapted from the `api-security` playbook of [zhaoxuya520/reverse-skill](https://github.com/zhaoxuya520/reverse-skill) (MIT License).
 
@@ -18,7 +18,7 @@ Attribution: adapted from the `api-security` playbook of [zhaoxuya520/reverse-sk
 
 ## Phase checklists
 
-### Phase 1: discovery (handoff from api-recon)
+### Phase 1: discovery
 
 - Spec sources: `/swagger.json`, `/openapi.json`, `/api-docs`, `/graphql`, JS bundles, robots.txt.
 - Undocumented path brute force: ffuf or kiterunner with API wordlists.
