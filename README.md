@@ -31,9 +31,8 @@ This tree contains **only the harness/TUI**:
 - `skills` — procedure packs loaded at runtime.
 - `docs` / `scripts` — supporting notes and helper scripts.
 
-The legacy PostgreSQL web UI, JSON API, legacy web-server Docker images, browser
-extension and CI pipelines are intentionally absent. A hardened container image
-for this CLI harness is provided — see [`docs/container.md`](docs/container.md).
+A hardened container image for this CLI harness is provided — see
+[`docs/container.md`](docs/container.md).
 
 ## Requirements
 
