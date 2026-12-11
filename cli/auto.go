@@ -186,22 +186,21 @@ func (h *app) coverageReport(limit int) orchestrator.CoverageReport {
 	}
 	snap := h.coverage.SnapshotWithTested(h.testedCoverageLocations())
 	rep := orchestrator.CoverageReport{
-		Indexed:     snap.Indexed,
-		TotalFiles:  len(snap.Files),
-		TotalLines:  snap.TotalLines,
-		ReadLines:   snap.ReadLines,
-		TestedLines: snap.TestedLines,
-		Truncated:   snap.Truncated,
+		Indexed:       snap.Indexed,
+		TotalFiles:    snap.TotalFiles,
+		ReadFiles:     snap.ReadFiles,
+		TestedFiles:   snap.TestedFiles,
+		ExcludedFiles: snap.ExcludedFiles,
+		TotalLines:    snap.TotalLines,
+		ReadLines:     snap.ReadLines,
+		TestedLines:   snap.TestedLines,
+		Truncated:     snap.Truncated,
 	}
 	for _, f := range snap.Files {
-		if f.ReadLines > 0 {
-			rep.ReadFiles++
-		} else if len(rep.UnreadFiles) < limit {
+		if !f.Read && len(rep.UnreadFiles) < limit {
 			rep.UnreadFiles = append(rep.UnreadFiles, f.Rel)
 		}
-		if f.TestedLines > 0 {
-			rep.TestedFiles++
-		} else if len(rep.UntestedFiles) < limit {
+		if !f.Tested && len(rep.UntestedFiles) < limit {
 			rep.UntestedFiles = append(rep.UntestedFiles, f.Rel)
 		}
 	}
@@ -278,7 +277,7 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 	if onEvent != nil {
 		onEvent(orchestrator.Event{
 			Kind: "budget",
-			Message: fmt.Sprintf("plan sized to the repo: %d initial rounds, %d initial intents; exhaustive mode keeps planning until every source file is reviewed",
+			Message: fmt.Sprintf("plan sized to the repo: %d initial rounds, %d initial intents; exhaustive mode keeps planning until every testable source file is reviewed",
 				rounds, totalIntents),
 		})
 	}

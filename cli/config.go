@@ -83,6 +83,7 @@ type Config struct {
 	Scanners         []string `json:"scanners"`
 	MobileLab        bool     `json:"mobile_lab"`
 	UntrustedFraming string   `json:"untrusted_framing"`
+	CoverageExclude  []string `json:"coverage_exclude"`
 	Noise            string   `json:"noise"`
 	Sandbox          string   `json:"sandbox"`
 }
@@ -103,7 +104,7 @@ func defaultConfig() Config {
 		RSIMode:          "auto",
 		RSIStore:         filepath.Join(home, ".artemisia", "lessons.jsonl"),
 		// 0 = size the run to the repository (auto). These are initial budgets:
-		// exhaustive runs keep extending them until every source file is reviewed.
+		// exhaustive runs keep extending them until every testable source file is reviewed.
 		AutoRounds:       0,
 		AutoIntents:      0, // 0 = no per-round intent limit; the planner decides each round
 		AutoMaxIntents:   0, // 0 = initial total intent budget sized from the repo
@@ -326,6 +327,9 @@ func applyEnv(cfg *Config) {
 	cfg.MobileLab = envBool("ARTEMISIA_MOBILE_LAB", cfg.MobileLab)
 	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_UNTRUSTED_FRAMING")); v != "" {
 		cfg.UntrustedFraming = v
+	}
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_COVERAGE_EXCLUDE")); v != "" {
+		cfg.CoverageExclude = splitList(v)
 	}
 	cfg.StrictEgress = envBool("ARTEMISIA_STRICT_EGRESS", cfg.StrictEgress)
 	set(&cfg.Noise, "ARTEMISIA_NOISE_PROFILE")

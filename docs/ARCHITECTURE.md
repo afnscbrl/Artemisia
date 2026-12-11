@@ -21,7 +21,7 @@ files on disk:
   retests.jsonl             # retest verdicts
   endpoints.jsonl           # mapped endpoints
   inputs.jsonl              # mapped inputs + source-to-sink flow
-  coverage.jsonl            # Read-tool source coverage events (tested coverage is derived from findings/endpoints/inputs)
+  coverage.jsonl            # Read-tool coverage events; file-level read/tested coverage excludes non-testable files
   orchestration.json        # planner/worker state (atomic tmp+rename)
   roles.json                # authenticated roles, headers, vars, persisted cookies (0600)
   http/*.exchange.txt       # captured HTTP exchanges
@@ -148,13 +148,16 @@ path/command wrapper.
    context) and sets the *initial* round count and total intent budget. The
    per-round intent count is left to the planner. `--rounds` / `--max-intents`
    override the initial estimate; `--intents` caps a round. `--auto` passes
-   `Exhaustive: true` plus a `Coverage` reporter built from `coverageStore` (Read
-   tool ranges) and the findings/surface stores (tested locations). In exhaustive
+   `Exhaustive: true` plus a `Coverage` reporter built from `coverageStore`
+   (file-level: any successful Read) and the findings/surface stores (tested
+   files). Tests, generated/docs/vendored files and `--coverage-exclude` globs
+   are excluded from the denominator. In exhaustive
    mode `MaxRoundsHard`/`MaxTotalIntentsHard` become the practical ceiling
    (`exhaustiveBudgetCeiling`), so `extendRounds`/`applyPlan` grow the budgets
    until the planner finishes. An early `done` is deferred while
-   `ReadFiles < TotalFiles`; the planner input carries the reviewed/tested counts
-   and the unread/untested backlog. Three consecutive no-progress rounds end the
+   `ReadFiles < TotalFiles` (testable files only); the planner input carries
+   the reviewed/tested file counts, the excluded count and the unread/untested
+   backlog. Three consecutive no-progress rounds end the
    run as `blocked` with the remaining backlog.
 3. **Drain then plan.** Before each planning round, `Run` calls `runPending`
    to finish any intents still pending from earlier rounds (a resumed run, a
@@ -244,5 +247,6 @@ egress plus a disposable VM/container when assessing untrusted targets.
 - [`protocols.md`](protocols.md) — HTTP/2, WebSocket, gRPC.
 - [`mobile-lab.md`](mobile-lab.md) — manifest map, device lab, proxy/CA, pinning.
 - [`scanners.md`](scanners.md) — opt-in deterministic scanners.
+- [`coverage.md`](coverage.md) — file-level Code Read coverage and exclusions.
 - [`docs/rsi-lessons.md`](rsi-lessons.md) — RSI behaviour.
 - `scripts/verify.sh` — local checks.

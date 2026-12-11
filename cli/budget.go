@@ -56,7 +56,7 @@ func scanRepo(root string) repoProfile {
 
 // engagementBudget sizes the initial autonomous run to the target: more rounds
 // and a larger total intent budget for bigger surfaces. Exhaustive mode grows
-// both budgets until every source file is reviewed, so these are starting
+// both budgets until every testable source file is reviewed, so these are starting
 // estimates, not stop conditions. The per-round intent count is NOT fixed here —
 // the planner chooses what each round needs. An explicit --rounds /
 // --max-intents overrides the initial estimate.

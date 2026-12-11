@@ -62,5 +62,6 @@
   "oast_listen": "127.0.0.1:0",
   "scanners": [],
   "mobile_lab": false,
-  "untrusted_framing": "network"
+  "untrusted_framing": "network",
+  "coverage_exclude": []
 }

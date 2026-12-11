@@ -334,7 +334,7 @@ func TestTUICodeReadCoverageTab(t *testing.T) {
 
 	m.setTab(tabCodeRead)
 	view := m.View()
-	for _, want := range []string{"Code read & test coverage", "TOTAL", "read 50.0%", "tested 40.0%", "TESTED%", "a.go", "By folder", "By file"} {
+	for _, want := range []string{"Code read & test coverage", "TOTAL", "read 100.0% (1/1 files)", "tested 100.0% (1/1 files)", "excluded", "TESTED%", "a.go", "By folder", "By file"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("code read tab missing %q:\n%s", want, view)
 		}

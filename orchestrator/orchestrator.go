@@ -81,13 +81,15 @@ type Memory interface {
 type WorkerFactory func(intent Intent, systemPrompt string) (*agentcore.Session, error)
 
 // CoverageReport is the host's source-review snapshot for the run. Complete
-// coverage means every indexed source file has been read at least once; tested
-// files/lines are advisory and drive the planner's backlog.
+// coverage means every indexed testable source file has been read at least
+// once; tests/generated/docs and operator-excluded files are left out of the
+// denominator. Tested files drive the planner's backlog.
 type CoverageReport struct {
 	Indexed       bool
 	TotalFiles    int
 	ReadFiles     int
 	TestedFiles   int
+	ExcludedFiles int
 	TotalLines    int
 	ReadLines     int
 	TestedLines   int
@@ -729,8 +731,8 @@ func (o *Orchestrator) doneReason(reason string, cov CoverageReport) string {
 		reason = "planner judged the goal met"
 	}
 	if cov.Indexed && cov.TotalFiles > 0 {
-		reason += fmt.Sprintf(" (coverage: %d/%d source files reviewed, %d/%d lines; tested %d lines)",
-			cov.ReadFiles, cov.TotalFiles, cov.ReadLines, cov.TotalLines, cov.TestedLines)
+		reason += fmt.Sprintf(" (coverage: %d/%d source files reviewed; tested %d/%d files; %d non-testable files excluded)",
+			cov.ReadFiles, cov.TotalFiles, cov.TestedFiles, cov.TotalFiles, cov.ExcludedFiles)
 	}
 	return reason
 }

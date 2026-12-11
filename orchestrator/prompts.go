@@ -33,8 +33,9 @@ Rules:
   the first intents must be source review (inventory, entrypoints, source-to-sink
   traces). Only propose dynamic tests after those traces exist, or when no source
   is available.
-- EXHAUSTIVE COVERAGE: the run continues until every indexed source file has
-  been reviewed and its attack surface assessed. Use the Codebase coverage block:
+- EXHAUSTIVE COVERAGE: the run continues until every indexed testable source
+  file has been reviewed (tests/generated/docs/vendored and operator-excluded
+  files are not in the denominator) and its attack surface assessed. Use the Codebase coverage block:
   propose intents that review unread files and test every reachable
   entrypoint/sink/hypothesis. Do not mark "done": true while unread source files
   remain. For files that cannot be attacked (types, constants, assets, pure
@@ -135,7 +136,7 @@ func (o *Orchestrator) plannerInput() string {
 	}
 	writeOperatorNotes(&b, o.operatorNotes())
 	if o.opts.Exhaustive {
-		fmt.Fprintf(&b, "# Round\n%d (exhaustive: the budget keeps growing until every source file is reviewed)\n\n", st.Round)
+		fmt.Fprintf(&b, "# Round\n%d (exhaustive: the budget keeps growing until every testable source file is reviewed)\n\n", st.Round)
 	} else {
 		fmt.Fprintf(&b, "# Round\n%d of %d\n\n", st.Round, st.MaxRounds)
 	}
@@ -189,9 +190,8 @@ func writeCoverageBlock(b *strings.Builder, cov CoverageReport) {
 	if !cov.Indexed || cov.TotalFiles <= 0 {
 		return
 	}
-	fmt.Fprintf(b, "# Codebase coverage\nReviewed: %d/%d source files (%d/%d lines). Tested: %d/%d files (%d lines).\n",
-		cov.ReadFiles, cov.TotalFiles, cov.ReadLines, cov.TotalLines,
-		cov.TestedFiles, cov.TotalFiles, cov.TestedLines)
+	fmt.Fprintf(b, "# Codebase coverage\nReviewed: %d/%d testable source files. Tested: %d/%d files. Excluded: %d non-testable files (tests, generated, docs, operator globs).\n",
+		cov.ReadFiles, cov.TotalFiles, cov.TestedFiles, cov.TotalFiles, cov.ExcludedFiles)
 	if cov.Truncated {
 		b.WriteString("The index is truncated to a bounded sample of the tree.\n")
 	}

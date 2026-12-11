@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,28 +31,27 @@ func TestCoverageStoreTotalFoldersAndFiles(t *testing.T) {
 
 	c := newCoverageStoreWithStore(dir, "")
 	snap := c.Snapshot()
-	if !snap.Indexed || snap.TotalLines != 30 || len(snap.Files) != 2 {
+	if !snap.Indexed || snap.TotalFiles != 2 || snap.TotalLines != 30 || len(snap.Files) != 2 {
 		t.Fatalf("initial snapshot = %+v", snap)
 	}
 	c.RecordRead(filepath.Join(dir, "a.go"), 1, 10)
 	snap = c.Snapshot()
-	if snap.ReadLines != 10 || math.Abs(snap.Percent-33.333) > 1 {
+	if snap.ReadFiles != 1 || snap.ReadLines != 10 || snap.Percent != 50 {
 		t.Fatalf("after a.go = %+v", snap)
 	}
+	// File-level coverage: any successful read marks the file reviewed.
 	c.RecordRead("sub/b.go", 1, 5)
 	snap = c.Snapshot()
-	if snap.ReadLines != 15 || math.Abs(snap.Percent-50) > 0.01 {
+	if snap.ReadFiles != 2 || snap.ReadLines != 15 || snap.Percent != 100 {
 		t.Fatalf("after partial b.go = %+v", snap)
 	}
-	// Overlapping range must not double count.
 	c.RecordRead("a.go", 5, 20)
-	if snap = c.Snapshot(); snap.ReadLines != 15 {
-		t.Fatalf("overlap double counted: %+v", snap)
+	if snap = c.Snapshot(); snap.ReadFiles != 2 || snap.ReadLines != 15 {
+		t.Fatalf("overlap changed coverage: %+v", snap)
 	}
-	// Complete the second file.
 	c.RecordRead("sub/b.go", 1, 20)
 	snap = c.Snapshot()
-	if snap.ReadLines != 30 || snap.Percent != 100 {
+	if snap.ReadFiles != 2 || snap.ReadLines != 30 || snap.Percent != 100 {
 		t.Fatalf("complete read = %+v", snap)
 	}
 	var root, sub coverageDirStat
@@ -65,7 +63,7 @@ func TestCoverageStoreTotalFoldersAndFiles(t *testing.T) {
 			sub = d
 		}
 	}
-	if root.Percent != 100 || sub.Percent != 100 {
+	if root.Percent != 100 || sub.Percent != 100 || root.Files != 2 || sub.Files != 1 {
 		t.Fatalf("folder coverage root=%+v sub=%+v", root, sub)
 	}
 }
@@ -81,7 +79,7 @@ func TestCoverageReadToolRecordsRanges(t *testing.T) {
 		t.Fatalf("read failed: err=%v result=%s", err, res.Flatten())
 	}
 	snap := c.Snapshot()
-	if snap.ReadLines != 4 || math.Abs(snap.Percent-40) > 0.01 {
+	if snap.ReadFiles != 1 || snap.ReadLines != 4 || snap.Percent != 100 {
 		t.Fatalf("read wrapper coverage = %+v", snap)
 	}
 }
@@ -92,12 +90,12 @@ func TestCoveragePersistsAcrossResume(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "coverage.jsonl")
 	first := newCoverageStoreWithStore(dir, storePath)
 	first.RecordRead("a.go", 1, 5)
-	if snap := first.Snapshot(); snap.ReadLines != 5 {
+	if snap := first.Snapshot(); snap.ReadFiles != 1 || snap.ReadLines != 5 {
 		t.Fatalf("first coverage = %+v", snap)
 	}
 	second := newCoverageStoreWithStore(dir, storePath)
 	snap := second.Snapshot()
-	if snap.ReadLines != 5 || math.Abs(snap.Percent-50) > 0.01 {
+	if snap.ReadFiles != 1 || snap.ReadLines != 5 || snap.Percent != 100 {
 		t.Fatalf("reloaded coverage = %+v", snap)
 	}
 }
@@ -117,10 +115,10 @@ func TestCoverageSnapshotTestedLocations(t *testing.T) {
 		{File: "a.go", Line: 0},       // invalid
 		{File: "missing.go", Line: 1}, // unknown file
 	})
-	if snap.TestedLines != 3 || snap.TotalLines != 30 || math.Abs(snap.TestedPercent-10) > 0.01 {
+	if snap.TestedFiles != 2 || snap.TestedLines != 3 || snap.TotalFiles != 2 || snap.TestedPercent != 100 {
 		t.Fatalf("tested totals = %+v", snap)
 	}
-	if snap.ReadLines != 10 || math.Abs(snap.Percent-33.333) > 1 {
+	if snap.ReadFiles != 1 || snap.ReadLines != 10 || snap.Percent != 50 {
 		t.Fatalf("read totals changed = %+v", snap)
 	}
 	var a, b coverageFileStat
@@ -132,10 +130,10 @@ func TestCoverageSnapshotTestedLocations(t *testing.T) {
 			b = f
 		}
 	}
-	if a.TestedLines != 2 || math.Abs(a.TestedPercent-20) > 0.01 {
+	if !a.Tested || a.TestedLines != 2 || a.TestedPercent != 100 {
 		t.Fatalf("a.go tested = %+v", a)
 	}
-	if b.TestedLines != 1 || math.Abs(b.TestedPercent-5) > 0.01 {
+	if !b.Tested || b.TestedLines != 1 || b.TestedPercent != 100 {
 		t.Fatalf("b.go tested = %+v", b)
 	}
 	var root, sub coverageDirStat
@@ -147,11 +145,11 @@ func TestCoverageSnapshotTestedLocations(t *testing.T) {
 			sub = d
 		}
 	}
-	if math.Abs(root.TestedPercent-10) > 0.01 || math.Abs(sub.TestedPercent-5) > 0.01 {
+	if root.TestedPercent != 100 || sub.TestedPercent != 100 {
 		t.Fatalf("folder tested root=%+v sub=%+v", root, sub)
 	}
-	if plain := c.Snapshot(); plain.TestedLines != 0 || plain.TestedPercent != 0 {
-		t.Fatalf("plain snapshot should not report tested lines: %+v", plain)
+	if plain := c.Snapshot(); plain.TestedFiles != 0 || plain.TestedLines != 0 || plain.TestedPercent != 0 {
+		t.Fatalf("plain snapshot should not report tested files: %+v", plain)
 	}
 }
 
@@ -160,10 +158,11 @@ func TestAppCoverageReport(t *testing.T) {
 	defer h.Close()
 	path := filepath.Join(h.cfg.WorkingDir, "a.go")
 	writeCoverageFile(t, path, 10)
+	writeCoverageFile(t, filepath.Join(h.cfg.WorkingDir, "a_test.go"), 10)
 	h.coverage = newCoverageStoreWithStore(h.cfg.WorkingDir, "")
 
 	rep := h.coverageReport(10)
-	if !rep.Indexed || rep.TotalFiles != 1 || rep.ReadFiles != 0 || rep.TestedFiles != 0 {
+	if !rep.Indexed || rep.TotalFiles != 1 || rep.ReadFiles != 0 || rep.TestedFiles != 0 || rep.ExcludedFiles != 1 {
 		t.Fatalf("initial coverage report = %+v", rep)
 	}
 	if len(rep.UnreadFiles) != 1 || rep.UnreadFiles[0] != "a.go" {
@@ -181,7 +180,35 @@ func TestAppCoverageReport(t *testing.T) {
 	if rep.ReadFiles != 1 || rep.TestedFiles != 1 || len(rep.UnreadFiles) != 0 || len(rep.UntestedFiles) != 0 {
 		t.Fatalf("covered report = %+v", rep)
 	}
-	if rep.ReadLines != 5 || rep.TestedLines != 1 {
-		t.Fatalf("line counts = %+v", rep)
+	if rep.ReadLines != 5 || rep.TestedLines != 1 || rep.ExcludedFiles != 1 {
+		t.Fatalf("line/excluded counts = %+v", rep)
+	}
+}
+
+func TestCoverageExcludesNonTestableFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeCoverageFile(t, filepath.Join(dir, "a.go"), 10)
+	writeCoverageFile(t, filepath.Join(dir, "a_test.go"), 10)
+	writeCoverageFile(t, filepath.Join(dir, "tests", "helper.go"), 10)
+	writeCoverageFile(t, filepath.Join(dir, "custom", "skip.go"), 10)
+	generated := "// Code generated by protoc. DO NOT EDIT.\npackage gen\n"
+	if err := os.WriteFile(filepath.Join(dir, "gen.go"), []byte(generated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := newCoverageStoreWithStore(dir, "", "custom/**")
+	snap := c.Snapshot()
+	if snap.TotalFiles != 1 || len(snap.Files) != 1 || snap.Files[0].Rel != "a.go" {
+		t.Fatalf("testable files = %+v", snap)
+	}
+	if snap.ExcludedFiles != 4 {
+		t.Fatalf("excluded files = %d, want 4", snap.ExcludedFiles)
+	}
+	c.RecordRead("a_test.go", 1, 10)
+	if got := c.Snapshot(); got.ReadFiles != 0 {
+		t.Fatalf("excluded file counted as read: %+v", got)
+	}
+	c.RecordRead("a.go", 1, 10)
+	if got := c.Snapshot(); got.ReadFiles != 1 || got.Percent != 100 {
+		t.Fatalf("testable file coverage = %+v", got)
 	}
 }

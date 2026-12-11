@@ -68,10 +68,11 @@ Flags:
 	maxIntents := fs.Int("max-intents", 0, "autonomous loop: initial total intent budget (0 = sized to the repo; exhaustive runs keep extending it)")
 	workers := fs.Int("workers", 0, "autonomous loop: concurrent workers")
 	workerTurns := fs.Int("worker-turns", 0, "autonomous loop: max turns per worker")
-	var scopeList, egressList, pathList stringList
+	var scopeList, egressList, pathList, coverageExclude stringList
 	fs.Var(&scopeList, "scope", "authorized target scope (repeatable; host, *.host, IP/CIDR, URL, URL:port/path prefix, or !exclusion)")
 	fs.Var(&egressList, "allow-egress", "egress allowlist entry (repeatable; same forms as --scope)")
 	fs.Var(&pathList, "allow-path", "extra writable/readable path root (repeatable)")
+	fs.Var(&coverageExclude, "coverage-exclude", "exclude a glob from the Code Read coverage denominator (repeatable; tests/generated/docs are already excluded)")
 	allowSecrets := fs.Bool("allow-secrets", false, "allow reading secret files outside the target tree (.env, keys, cloud credentials)")
 	allowInstall := fs.Bool("allow-install", false, "allow package installs (still requires approval)")
 	allowDangerous := fs.Bool("allow-dangerous", false, "allow ALL dangerous categories (host + raw network + inline code)")
@@ -245,6 +246,9 @@ Flags:
 	}
 	if set["untrusted-framing"] {
 		cfg.UntrustedFraming = *untrustedFraming
+	}
+	if set["coverage-exclude"] {
+		cfg.CoverageExclude = append([]string(nil), coverageExclude...)
 	}
 	if set["noise"] {
 		cfg.Noise = *noise

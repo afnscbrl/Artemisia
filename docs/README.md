@@ -9,6 +9,7 @@
 - [`protocols.md`](protocols.md) — HTTP/2, WebSocket and gRPC.
 - [`mobile-lab.md`](mobile-lab.md) — manifest mapping, device lab, proxy/CA and pinning.
 - [`scanners.md`](scanners.md) — opt-in deterministic scanners and candidate import.
+- [`coverage.md`](coverage.md) — file-level Code Read coverage and exclusions.
 - [`rsi-lessons.md`](rsi-lessons.md) — evidence-gated lesson memory.
 - [`container.md`](container.md) — hardened container image, usage and threat model.
 

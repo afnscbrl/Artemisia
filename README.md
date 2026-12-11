@@ -146,7 +146,7 @@ The same agent loop is observed through tabs:
 | **Skills** | loaded skills, blocked state, session usage and operator-added ephemeral skills; `↑/↓` select, `b` block/unblock selected, `B` block/unblock all, `a` add |
 | **MCP** | configured Model Context Protocol servers, load status and exposed tool counts; select and press `Enter`/`space` to enable/disable a loaded server for the session |
 | **RSI** | lessons, support, status and store path |
-| **Code Read** | read coverage (Read tool) and tested coverage (finding/endpoint/input-flow locations): total, by folder and by file |
+| **Code Read** | file-level read/test coverage (Read tool + findings/endpoints/input flows), with non-testable files excluded: total, by folder and by file |
 | **Activity** | tool/planner/RSI event log, newest first |
 
 Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scroll,
@@ -160,15 +160,20 @@ in-place — the live session and workers pick it up on the next call),
 `/session`, `/sessions`, `/pause`, `/resume <session-id>`, `/yes`, `/clear`,
 `/help`.
 
-The **Code Read** tab tracks successful `Read` tool calls on source files
-(including offset/limit ranges) and reports read coverage for the whole tree,
-each folder and each file. It also shows a **TESTED** column: source lines cited
-by recorded findings (file:line), mapped endpoint handlers and input source-to-
-sink flow steps — the code the session actually tested/assessed, not just read.
+The **Code Read** tab tracks successful `Read` tool calls and reports
+**file-level** read and tested coverage for the whole tree, each folder and each
+file. A file is READ after any successful Read; it is TESTED when a recorded
+finding, mapped endpoint handler or input source-to-sink flow cites it. Line
+counts are shown for context only and do not drive the percentages.
+
+Non-testable files are left out of the denominator: tests, testdata, generated
+code, docs, vendored/third-party trees, minified assets and `--coverage-exclude`
+glob matches. Add project-specific exclusions with `--coverage-exclude` (matched
+against the slash-relative path and the file name; `**` crosses directories).
 Read coverage events are persisted per session (`coverage.jsonl`) and survive
 resume; tested coverage is derived from the session's findings/endpoints/inputs
-stores. Reads performed through Grep or Bash are not counted; use both columns to
-identify unreviewed and untested source before calling an audit complete.
+stores. Reads through Grep or Bash are not counted. The excluded count is shown
+in the tab and in the planner's coverage block.
 
 `/provider` lists the switchable profiles (built-ins `opencode` and `codex`, plus
 any `providers` configured in `artemisia.json`). `/model <id>` changes the model
@@ -236,9 +241,11 @@ graph server.
   run's round count and **total** intent budget are only starting estimates sized
   from the target (source files/bytes, mobile package, recon context).
   `--auto` runs are exhaustive: both budgets keep growing past the old 3×/2×
-  ceilings, and the planner cannot finish while any indexed source file remains
-  unread. Every round receives a **Codebase coverage** block (reviewed/tested
-  files, unread and untested backlogs) and must propose intents that close it;
+  ceilings, and the planner cannot finish while any indexed testable source file
+  remains unread. Tests, generated/docs/vendored files and `--coverage-exclude`
+  globs are excluded from that denominator. Every round receives a **Codebase
+  coverage** block (reviewed/tested/excluded files, unread and untested
+  backlogs) and must propose intents that close it;
   the **number of intents per round is chosen by the planner**. Tested coverage
   comes from findings/endpoints/input flows, so untested files are pushed into
   the next round either for testing or for a recorded "not attackable" fact.
@@ -277,6 +284,7 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 | Deterministic scanners | `--scanners` | `ARTEMISIA_SCANNERS` |
 | Mobile lab | `--mobile-lab` | `ARTEMISIA_MOBILE_LAB` |
 | Untrusted tool framing | `--untrusted-framing` | `ARTEMISIA_UNTRUSTED_FRAMING` |
+| Coverage exclusions | `--coverage-exclude` | `ARTEMISIA_COVERAGE_EXCLUDE` |
 | Target proxy CA | `--proxy-ca` | `ARTEMISIA_PROXY_CA` |
 | Model proxy | `--llm-proxy` | `ARTEMISIA_LLM_PROXY` |
 | Sessions directory | `--sessions` | `ARTEMISIA_SESSIONS_DIR` |
@@ -605,6 +613,7 @@ repeated dead-ends.
 - [`docs/protocols.md`](docs/protocols.md)
 - [`docs/mobile-lab.md`](docs/mobile-lab.md)
 - [`docs/scanners.md`](docs/scanners.md)
+- [`docs/coverage.md`](docs/coverage.md)
 - [`docs/rsi-lessons.md`](docs/rsi-lessons.md)
 
 ## License

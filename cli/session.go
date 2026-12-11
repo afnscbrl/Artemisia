@@ -331,7 +331,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		endpointPath: filepath.Join(sessionDir, "endpoints.jsonl"),
 		inputPath:    filepath.Join(sessionDir, "inputs.jsonl"),
 	}
-	coverage := newCoverageStoreWithStore(cfg.WorkingDir, filepath.Join(sessionDir, "coverage.jsonl"))
+	coverage := newCoverageStoreWithStore(cfg.WorkingDir, filepath.Join(sessionDir, "coverage.jsonl"), cfg.CoverageExclude...)
 	rt := newRSIRuntime(cfg, sessionID, cfg.WorkingDir)
 
 	sandbox, err := guardrails.DetectSandbox(cfg.Sandbox)
