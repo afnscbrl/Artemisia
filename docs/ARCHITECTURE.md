@@ -23,7 +23,14 @@ files on disk:
   inputs.jsonl              # mapped inputs + source-to-sink flow
   coverage.jsonl            # Read-tool source coverage events (tested coverage is derived from findings/endpoints/inputs)
   orchestration.json        # planner/worker state (atomic tmp+rename)
+  roles.json                # authenticated roles, headers, vars, persisted cookies (0600)
   http/*.exchange.txt       # captured HTTP exchanges
+  websocket/                # WebSocket frame transcripts
+  grpc/                     # grpcurl output/evidence
+  oast/events.jsonl         # out-of-band callback events
+  oast/<id>.txt             # per-callback transcript
+  scanner-results.jsonl     # deduplicated deterministic-scanner candidates
+  mobile/                   # manifest maps, pinning script, Frida logs
   tool-output/              # spilled oversized tool output
   auto/<intent>/...         # per-worker artifacts
   sandbox/{home,tmp}/       # sandbox-owned HOME/TMPDIR
@@ -45,7 +52,8 @@ location and `--read-only` keeps reports in `<session>/reports/` instead.
 | `cmd/artemisia` | Process entry point; version injected via `-ldflags -X main.version`. |
 | `config` | `BaseDir()`: anchors `artemisia.json`/`skills` next to the executable (or the CWD for `go run`). |
 | `cli` | The harness: flag parsing, session assembly, TUI/REPL, custom tools (HttpRequest, RecordFinding, RecordContext, endpoint/input mapping), orchestrator wiring, RSI runtime. |
-| `guardrails` | The code-enforced safety layer: egress allowlist + local proxy, command parser/policy, path policy, bubblewrap sandbox, environment scrubbing, strict egress. |
+| `guardrails` | The code-enforced safety layer: egress allowlist + local proxy, path/port/deny scope rules, configurable PoC guard, command parser/policy, path policy, bubblewrap sandbox, environment scrubbing, strict egress. |
+| `oast` | Local out-of-band HTTP callback receiver with correlation tokens and an append-only event log. |
 | `orchestrator` | Planner/worker loop with a JSON state artifact, live worker limit, resume. |
 | `rsi` | Evidence-gated lesson memory in an append-only JSONL log. |
 | `skills/` | `SKILL.md` procedure packs loaded at runtime. |
@@ -81,6 +89,13 @@ Custom tools added by the harness:
 | `RecordFinding` / `UpdateFindingStatus` / `RetestFinding` / `ListFindings` | Findings store + per-finding Markdown report. | Local artifacts only (`Permissions` allow; read-only safe). |
 | `RecordEndpoint` / `RecordInput` / `ListEndpoints` / `ListInputs` | Surface map + source-to-sink flows. | Local artifacts only. |
 | `RecordContext` | Fills/augments the Context tab (never overwrites operator text). | Local artifact only. |
+| `ManageSession` | Named roles with headers, variables and cookie jars; set/delete/list/var/clear cookies. | Local artifact; secrets never echoed. |
+| `ReplayAcross` | Replays one request as multiple roles and reports status/length/body-hash diffs. | Same scope/payload/egress checks as `HttpRequest`. |
+| `WebSocket` | WebSocket frames with replies and saved transcript. | Scope/payload checks; guard proxy + CA. |
+| `GRPC` | `grpcurl` list/describe/invoke. | Scope checks; proxy env; evidence saved. |
+| `OASTURL` / `OASTEvents` / `OASTClear` | Blind-vulnerability callback URLs, event polling and clear. | Local listener; no target egress. |
+| `Mobile` | Manifest surface map, device lab, proxy/CA, Frida pinning script. | `--mobile-lab` gates device mutations; path policy on files. |
+| `RunScanner` / `ImportScan` / `ListScanResults` | Opt-in deterministic scanners; imported SARIF/JSON; dedup candidates. | Scope/path checks; candidates are not findings. |
 | `SearchLessons` / `ListLessons` | Retrieve lessons relevant to an intent, or list all visible lessons. | Local artifact only. |
 
 `tool.DefaultTools()` (Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash) are wrapped
@@ -204,18 +219,30 @@ Modes: `auto|inject|shadow|off`; shadow never injects and disables search.
 | Egress (HTTP/S) | Egress allowlist + local proxy; `HttpRequest` re-checks every redirect. |
 | Egress (raw sockets) | Only confined with `--strict-egress` + bwrap (`--unshare-net`); otherwise arbitrary code that opens raw sockets is not scope-checked. |
 | Command → host | Parsed shell policy with `hardDeny` and install/dangerous gates; environment assignments, shell `-c` variants, heredocs/stdin, dynamic redirects, download flags and git global options are validated. |
-| Target payloads | `CheckTargetPayload` scans HTTP body/query/header, curl/wget data/files and executed interpreter/shell scripts (including URL/base64 encodings) and blocks reverse/bind shells, persistence, secret/data access, exfiltration, lateral movement, privilege escalation and SSRF to metadata/loopback/private/internal/file destinations. |
+| Target payloads | `CheckTargetPayload` scans HTTP body/query/header, curl/wget data/files and executed interpreter/shell scripts (including URL/base64 encodings) and blocks reverse/bind shells, persistence, secret/data access, exfiltration, lateral movement and privilege escalation. SSRF to metadata, unregistered loopback, out-of-scope private/internal services and local files is blocked; explicitly scoped internal destinations and registered OAST callbacks are allowed. `--poc-guard enforce|ask|off` selects the policy. |
 | Filesystem | Path guards on file tools and common Bash read/write commands; Bash writes are fully confined only with bwrap. |
 | Secrets → disk/log | Secret-file policy and environment scrubbing; MCP servers receive a scrubbed base environment but run as trusted host processes outside the command/path/egress wrappers. |
 | Background tools | `Monitor`/`TaskOutput`/`TaskStop`/`TaskList` are disabled in every session because they would execute commands outside the guardrail wrapper. |
+| OAST listener | Inbound HTTP callback receiver; bind loopback by default and expose only through an operator-controlled tunnel. Callback bodies are hostile data and are stored as evidence, not instructions. |
+| Mobile lab | `Mobile` runs adb/frida from the harness process, outside the Bash netns; `--mobile-lab` is an explicit trust decision. Device traffic is scoped only through the `proxy` action. |
+| Scanners | Optional external binaries enabled by `--scanners`; network targets pass the same scope/payload checks. Scanners and their templates are trusted local tooling. |
+| MCP / browser | MCP servers run as trusted host processes and browser traffic does not automatically use the guard proxy; configure browser proxy and MCP roots deliberately. |
 
 The norma untrusted-output framing is **disabled** in this harness
 (`UntrustedOutputBoundary: false`), so tool output is not nonce-framed before it
-reaches the model — treat fetched content as hostile. Enable strict egress and a
-disposable VM/container when assessing untrusted targets.
+reaches the model — treat fetched content as hostile. Norma also supports a
+per-tool list (`UntrustedOutputTools`) for framing only target-facing tools; wire
+it after bumping the Norma dependency. Enable strict egress and a disposable
+VM/container when assessing untrusted targets.
 
 ## 9. Where to look next
 
 - [`docs/README.md`](README.md) — which documents are current vs. legacy.
+- [`roles.md`](roles.md) — authenticated roles, cookie jars, extraction and replay.
+- [`scope.md`](scope.md) — scope syntax and deny/path rules.
+- [`oast.md`](oast.md) — out-of-band callback receiver.
+- [`protocols.md`](protocols.md) — HTTP/2, WebSocket, gRPC.
+- [`mobile-lab.md`](mobile-lab.md) — manifest map, device lab, proxy/CA, pinning.
+- [`scanners.md`](scanners.md) — opt-in deterministic scanners.
 - [`docs/rsi-lessons.md`](rsi-lessons.md) — RSI behaviour.
 - `scripts/verify.sh` — local checks.

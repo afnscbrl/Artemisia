@@ -1,3 +1,7 @@
+# LEGACY / HISTORICAL — not part of this tree. This unit describes the removed
+# PostgreSQL web product and does not apply to the database-free CLI harness.
+# Current docs: docs/README.md and docs/ARCHITECTURE.md.
+
 [Unit]
 Description=Artemisia application
 After=network.target

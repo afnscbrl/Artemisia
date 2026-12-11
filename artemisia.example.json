@@ -55,5 +55,11 @@
   "allow_inline_code": false,
   "allow_all_egress": false,
   "offline": false,
-  "strict_egress": false
+  "strict_egress": false,
+  "poc_guard": "enforce",
+  "oast": "off",
+  "oast_url": "",
+  "oast_listen": "127.0.0.1:0",
+  "scanners": [],
+  "mobile_lab": false
 }

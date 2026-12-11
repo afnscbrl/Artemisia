@@ -1,3 +1,5 @@
+> **LEGACY / HISTORICAL — not part of this tree.** This document describes the removed PostgreSQL web product. It does not apply to the database-free CLI harness. Current docs: [docs/README.md](README.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Capture-proxy rewrite rules
 
 A rewrite rule matches a request or a response that goes through the capture proxy and describes

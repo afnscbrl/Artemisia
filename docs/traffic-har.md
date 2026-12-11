@@ -1,3 +1,5 @@
+> **LEGACY / HISTORICAL — not part of this tree.** This document describes the removed PostgreSQL web product. It does not apply to the database-free CLI harness. Current docs: [docs/README.md](README.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Traffic HAR 1.2 Import and Export
 
 Artemisia supports importing and exporting captured HTTP traffic using the **HAR 1.2** JSON format so operators can bring captures from browser DevTools or external proxies into the Traffic store and export filtered subsets out of Artemisia.

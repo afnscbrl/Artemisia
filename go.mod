@@ -7,6 +7,7 @@ require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
+	github.com/coder/websocket v1.8.13
 	github.com/muesli/reflow v0.3.0
 	mvdan.cc/sh/v3 v3.14.1
 )

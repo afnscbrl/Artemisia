@@ -47,7 +47,7 @@ func TestHarnessRecordsFindingWithoutDatabase(t *testing.T) {
 	prov := &fakeProvider{turns: [][]llm.StreamEvent{
 		{
 			{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "RecordFinding"},
-			{Type: llm.SEToolInputJSON, Text: `{"title":"IDOR on /api/users","severity":"high","description":"cross-tenant read","endpoint":"/api/users/2","file":"internal/users/handler.go","line":42}`},
+			{Type: llm.SEToolInputJSON, Text: `{"title":"IDOR on /api/users","severity":"high","description":"cross-tenant read","endpoint":"/api/users/2","file":"internal/users/handler.go","line":42,"vulnclass":"idor","evidence":"user B session returned user A row","request":"GET /api/users/2 as userB","response":"200 {\"user\":1}","proof_basis":"executed","second_role":true}`},
 			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
 			{Type: llm.SEMessageStop},
 		},

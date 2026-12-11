@@ -78,7 +78,7 @@ func TestRecordFindingRequiresFileAndLine(t *testing.T) {
 		}
 	}
 
-	res, err := tl.Call(context.Background(), json.RawMessage(`{"title":"x","severity":"high","description":"d","file":"app/x.go","line":10}`), nil)
+	res, err := tl.Call(context.Background(), json.RawMessage(`{"title":"x","severity":"high","description":"d","file":"app/x.go","line":10,"evidence":"static trace","proof_basis":"static","impact":"demonstrated impact"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,4 +104,23 @@ func readFile(t *testing.T, path string) string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	return string(b)
+}
+
+func TestRecordFindingQualityGates(t *testing.T) {
+	store := newTestFindingStore(t)
+	tl := newRecordFindingTool(store, nil)
+	cases := []string{
+		`{"title":"x","severity":"high","description":"d","file":"a.go","line":1}`,
+		`{"title":"x","severity":"high","description":"d","file":"a.go","line":1,"evidence":"e","proof_basis":"executed"}`,
+		`{"title":"x","severity":"high","description":"d","file":"a.go","line":1,"evidence":"e","proof_basis":"inconclusive"}`,
+	}
+	for _, raw := range cases {
+		res, err := tl.Call(context.Background(), json.RawMessage(raw), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError {
+			t.Fatalf("gate accepted invalid finding: %s", raw)
+		}
+	}
 }

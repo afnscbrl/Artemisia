@@ -57,6 +57,9 @@ type Config struct {
 	SandboxEnabled                                     bool
 	Approve                                            func(ctx context.Context, category, reason string) bool
 	Noise                                              *Noise
+	// PocGuard selects the target-payload (RCE/SSRF) policy: enforce
+	// (default), ask (operator approval) or off.
+	PocGuard string
 }
 
 // Policy is the enforced safety boundary for one harness session.
@@ -123,6 +126,8 @@ type policyState struct {
 	allowAllEgress bool
 	offline        bool
 	strictEgress   bool
+	pocMode        string
+	callbackHosts  []string
 	egress         []hostRule
 }
 
@@ -135,6 +140,8 @@ type policySnapshot struct {
 	allowAllEgress bool
 	offline        bool
 	strictEgress   bool
+	pocMode        string
+	callbackHosts  []string
 	egress         []hostRule
 }
 
@@ -150,6 +157,8 @@ func (s *policyState) snapshot() policySnapshot {
 		allowAllEgress: s.allowAllEgress,
 		offline:        s.offline,
 		strictEgress:   s.strictEgress,
+		pocMode:        s.pocMode,
+		callbackHosts:  append([]string(nil), s.callbackHosts...),
 		egress:         append([]hostRule(nil), s.egress...),
 	}
 }
@@ -345,6 +354,74 @@ func (p *Policy) StrictEgressMode() bool {
 	return p.st.strictEgress
 }
 
+func normalizePocMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off", "allow", "disabled":
+		return "off"
+	case "ask", "approve":
+		return "ask"
+	default:
+		return "enforce"
+	}
+}
+
+// SetPocGuard changes the target-payload policy for the live session.
+// SetCallbackHosts registers operator-controlled OAST callback destinations so
+// the PoC guard can allow a harmless OOB callback even when it is loopback.
+// It does not expand the target egress scope.
+func (p *Policy) SetCallbackHosts(hosts []string) {
+	if p == nil || p.st == nil {
+		return
+	}
+	clean := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+		if h != "" {
+			clean = append(clean, h)
+		}
+	}
+	p.st.mu.Lock()
+	p.st.callbackHosts = clean
+	p.st.mu.Unlock()
+}
+
+func (p *Policy) isCallbackHost(hostport string) bool {
+	if p == nil || p.st == nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(hostport)), ".")
+	p.st.mu.RLock()
+	defer p.st.mu.RUnlock()
+	for _, c := range p.st.callbackHosts {
+		if h == c {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Policy) SetPocGuard(raw string) {
+	if p == nil || p.st == nil {
+		return
+	}
+	p.st.mu.Lock()
+	p.st.pocMode = normalizePocMode(raw)
+	p.st.mu.Unlock()
+}
+
+// PocGuardMode reports enforce, ask or off.
+func (p *Policy) PocGuardMode() string {
+	if p == nil || p.st == nil {
+		return "enforce"
+	}
+	p.st.mu.RLock()
+	defer p.st.mu.RUnlock()
+	if p.st.pocMode == "" {
+		return "enforce"
+	}
+	return p.st.pocMode
+}
+
 // SetEgress replaces the target allowlist with parsed scope/allow-egress
 // entries. Loopback remains implicitly allowed.
 func (p *Policy) SetEgress(scope, allowEgress []string) error {
@@ -384,6 +461,7 @@ func NewPolicy(cfg Config) (*Policy, error) {
 			allowAllEgress: cfg.AllowAllEgress,
 			offline:        cfg.Offline,
 			strictEgress:   cfg.StrictEgress,
+			pocMode:        normalizePocMode(cfg.PocGuard),
 		},
 	}
 	if p.WorkDir == "" {
@@ -529,8 +607,48 @@ func (p *Policy) Decide(ctx context.Context, d Decision) Decision {
 
 type hostRule struct {
 	any    bool
+	deny   bool
+	scheme string
 	domain string // exact, or ".suffix" for wildcards
 	cidr   *net.IPNet
+	port   string
+	path   string // path prefix ("" = any path), only meaningful with a scheme/host
+}
+
+func (r hostRule) hostMatches(host string, ip net.IP) bool {
+	if r.any {
+		return true
+	}
+	if r.cidr != nil {
+		return ip != nil && r.cidr.Contains(ip)
+	}
+	if r.domain == "" {
+		return false
+	}
+	if r.domain[0] == '.' {
+		return strings.HasSuffix(host, r.domain)
+	}
+	return host == r.domain || strings.HasSuffix(host, "."+r.domain)
+}
+
+func (r hostRule) portMatches(port string) bool {
+	return r.port == "" || r.port == port
+}
+
+func (r hostRule) schemeMatches(scheme string) bool {
+	return r.scheme == "" || strings.EqualFold(r.scheme, scheme)
+}
+
+func (r hostRule) pathMatches(p string) bool {
+	if r.path == "" {
+		return true
+	}
+	p = "/" + strings.TrimPrefix(p, "/")
+	base := strings.TrimSuffix(r.path, "/")
+	if p == base || p == r.path {
+		return true
+	}
+	return strings.HasPrefix(p, base+"/")
 }
 
 func parseHostRule(raw string) (*hostRule, error) {
@@ -538,37 +656,97 @@ func parseHostRule(raw string) (*hostRule, error) {
 	if raw == "" {
 		return nil, errors.New("guardrails: empty scope entry")
 	}
-	if raw == "*" {
-		return &hostRule{any: true}, nil
+	r := &hostRule{}
+	if strings.HasPrefix(raw, "!") {
+		r.deny = true
+		raw = strings.TrimSpace(strings.TrimPrefix(raw, "!"))
+		if raw == "" {
+			return nil, errors.New("guardrails: empty deny scope entry")
+		}
 	}
+	if raw == "*" {
+		r.any = true
+		return r, nil
+	}
+	// CIDR (v4 or v6). A path never parses as a CIDR, so this is unambiguous.
 	if strings.Contains(raw, "/") {
 		if _, ipnet, err := net.ParseCIDR(raw); err == nil {
-			return &hostRule{cidr: ipnet}, nil
+			r.cidr = ipnet
+			return r, nil
 		}
 	}
-	host := raw
+	// URL form: scheme, host, optional port and path prefix.
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
-		if err != nil {
-			return nil, fmt.Errorf("guardrails: invalid scope %q: %w", raw, err)
+		if err != nil || u.Host == "" {
+			return nil, fmt.Errorf("guardrails: invalid scope %q", raw)
 		}
-		host = u.Host
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return nil, fmt.Errorf("guardrails: scope %q must use http or https", raw)
+		}
+		r.scheme = strings.ToLower(u.Scheme)
+		host, port := splitHostPortLoose(u.Host)
+		if host == "" {
+			return nil, fmt.Errorf("guardrails: invalid scope %q", raw)
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			r.cidr = &net.IPNet{IP: ip, Mask: net.CIDRMask(bitLen(ip), bitLen(ip))}
+		} else if strings.HasPrefix(host, "*.") {
+			r.domain = strings.TrimPrefix(host, "*")
+		} else {
+			r.domain = host
+		}
+		r.port = port
+		if p := strings.TrimSpace(u.Path); p != "" && p != "/" {
+			r.path = "/" + strings.Trim(p, "/")
+		}
+		return r, nil
 	}
-	host = strings.ToLower(strings.TrimSpace(host))
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	// Bare host[/path] or host:port.
+	hostPart := raw
+	if idx := strings.IndexByte(raw, '/'); idx >= 0 {
+		hostPart = raw[:idx]
+		r.path = "/" + strings.Trim(raw[idx:], "/")
 	}
-	host = strings.Trim(host, "[]")
+	host, port := splitHostPortLoose(hostPart)
 	if host == "" {
 		return nil, fmt.Errorf("guardrails: invalid scope %q", raw)
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		return &hostRule{cidr: &net.IPNet{IP: ip, Mask: net.CIDRMask(bitLen(ip), bitLen(ip))}}, nil
+		r.cidr = &net.IPNet{IP: ip, Mask: net.CIDRMask(bitLen(ip), bitLen(ip))}
+	} else if strings.HasPrefix(host, "*.") {
+		r.domain = strings.TrimPrefix(host, "*")
+	} else {
+		r.domain = host
 	}
-	if strings.HasPrefix(host, "*.") {
-		return &hostRule{domain: strings.TrimPrefix(host, "*")}, nil
+	r.port = port
+	return r, nil
+}
+
+func splitHostPortLoose(raw string) (host, port string) {
+	raw = strings.TrimSpace(raw)
+	if h, p, err := net.SplitHostPort(raw); err == nil {
+		return strings.Trim(h, "[]"), p
 	}
-	return &hostRule{domain: host}, nil
+	if strings.Count(raw, ":") == 1 {
+		parts := strings.SplitN(raw, ":", 2)
+		if parts[1] != "" && isDigits(parts[1]) {
+			return strings.Trim(parts[0], "[]"), parts[1]
+		}
+	}
+	return strings.Trim(raw, "[]"), ""
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func bitLen(ip net.IP) int {
@@ -579,7 +757,10 @@ func bitLen(ip net.IP) int {
 }
 
 // AllowHost reports whether a host (optionally host:port) is inside the egress
-// allowlist. Loopback is always allowed unless Offline.
+// allowlist. It is used by the CONNECT gate, where no path or scheme is
+// visible: path-scoped rules only authorize HttpRequest/WebFetch traffic, and
+// host-level rules authorize tunneled traffic. Loopback is implicitly allowed
+// unless a host-level deny rule matches.
 func (p *Policy) AllowHost(hostport string) bool {
 	if p == nil || p.st == nil {
 		return false
@@ -588,27 +769,19 @@ func (p *Policy) AllowHost(hostport string) bool {
 	if snap.offline {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSpace(hostport))
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
+	host, port := splitHostPortLoose(hostport)
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if host == "" || isMetadataHost(host) {
 		return false
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() {
-			return true
+	ip := net.ParseIP(host)
+	for _, r := range snap.egress {
+		if r.deny && r.path == "" && (r.scheme == "" || connectScheme(port) == r.scheme) && r.hostMatches(host, ip) && r.portMatches(port) {
+			return false
 		}
-		if snap.allowAllEgress {
-			return true
-		}
-		for _, r := range snap.egress {
-			if r.any || (r.cidr != nil && r.cidr.Contains(ip)) {
-				return true
-			}
-		}
-		return false
+	}
+	if ip != nil && ip.IsLoopback() {
+		return true
 	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
@@ -617,26 +790,31 @@ func (p *Policy) AllowHost(hostport string) bool {
 		return true
 	}
 	for _, r := range snap.egress {
-		if r.any {
-			return true
-		}
-		if r.domain == "" {
+		if r.deny || r.path != "" {
 			continue
 		}
-		if r.domain[0] == '.' {
-			if strings.HasSuffix(host, r.domain) || host == strings.TrimPrefix(r.domain, ".") {
-				return true
-			}
+		if !r.hostMatches(host, ip) || !r.portMatches(port) {
 			continue
 		}
-		if host == r.domain || strings.HasSuffix(host, "."+r.domain) {
+		if r.scheme == "" || connectScheme(port) == r.scheme || port == "" {
 			return true
 		}
 	}
 	return false
 }
 
-// CheckURL enforces scheme, offline mode and egress scope.
+func connectScheme(port string) string {
+	switch port {
+	case "443":
+		return "https"
+	case "80":
+		return "http"
+	}
+	return ""
+}
+
+// CheckURL enforces scheme, offline mode and the full egress scope, including
+// path prefixes and explicit deny/exclude rules. Deny wins over allow.
 func (p *Policy) CheckURL(raw string) Decision {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
@@ -645,16 +823,53 @@ func (p *Policy) CheckURL(raw string) Decision {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return deny("only http/https targets are allowed")
 	}
-	if isMetadataHost(strings.Trim(u.Hostname(), "[]")) {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if isMetadataHost(host) {
 		return deny("cloud metadata endpoints are blocked")
 	}
 	if p.OfflineMode() {
 		return deny("offline mode: network access is disabled")
 	}
-	if !p.AllowHost(u.Host) {
-		return deny(fmt.Sprintf("target %s is outside the authorized egress scope (pass --scope/--allow-egress)", u.Host))
+	if p == nil || p.st == nil {
+		return deny("guardrails: policy is not initialized")
 	}
-	return allow()
+	snap := p.st.snapshot()
+	if snap.offline {
+		return deny("offline mode: network access is disabled")
+	}
+	ip := net.ParseIP(host)
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	path := "/" + strings.TrimPrefix(u.Path, "/")
+	for _, r := range snap.egress {
+		if r.deny && r.schemeMatches(u.Scheme) && r.hostMatches(host, ip) && r.portMatches(port) && r.pathMatches(path) {
+			return deny(fmt.Sprintf("target %s%s is excluded by scope", u.Host, path))
+		}
+	}
+	if ip != nil && ip.IsLoopback() {
+		return allow()
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return allow()
+	}
+	if snap.allowAllEgress {
+		return allow()
+	}
+	for _, r := range snap.egress {
+		if r.deny {
+			continue
+		}
+		if r.schemeMatches(u.Scheme) && r.hostMatches(host, ip) && r.portMatches(port) && r.pathMatches(path) {
+			return allow()
+		}
+	}
+	return deny(fmt.Sprintf("target %s is outside the authorized egress scope (pass --scope/--allow-egress; path and deny rules use URL or !prefix forms)", u.Host))
 }
 
 // ---- path policy ------------------------------------------------------------
@@ -1039,7 +1254,7 @@ func (p *Policy) checkArgv(ctx context.Context, argv []string, depth int) Decisi
 	}
 	if inlineCodeInterpreter(name, args) {
 		for _, a := range args {
-			if d := CheckTargetPayloadText(name + " " + a); d.Action != ActionAllow {
+			if d := p.checkPayloadText(name + " " + a); d.Action != ActionAllow {
 				return d
 			}
 		}
@@ -1730,7 +1945,7 @@ func (p *Policy) checkDownload(ctx context.Context, name string, args []string) 
 		if d := p.CheckURL(u); d.Action != ActionAllow {
 			return d
 		}
-		if d := CheckTargetPayload(u, nil, ""); d.Action != ActionAllow {
+		if d := p.checkTargetPayload(u, nil, ""); d.Action != ActionAllow {
 			return d
 		}
 	}
@@ -1738,12 +1953,12 @@ func (p *Policy) checkDownload(ctx context.Context, name string, args []string) 
 		if d := p.CheckURL("https://" + u); d.Action != ActionAllow {
 			return d
 		}
-		if d := CheckTargetPayload("https://"+u, nil, ""); d.Action != ActionAllow {
+		if d := p.checkTargetPayload("https://"+u, nil, ""); d.Action != ActionAllow {
 			return d
 		}
 	}
 	for _, payload := range payloads {
-		if d := CheckTargetPayloadText(payload); d.Action != ActionAllow {
+		if d := p.checkPayloadText(payload); d.Action != ActionAllow {
 			return d
 		}
 	}
@@ -1755,7 +1970,7 @@ func (p *Policy) checkTargetPayloadFile(path string) Decision {
 	if err != nil {
 		return deny("PoC guard: cannot resolve the payload file")
 	}
-	return CheckTargetPayloadFile(abs)
+	return p.checkPayloadFile(abs)
 }
 
 // checkCurlFileValue inspects curl -d/-F values for @file (and name=@file)
@@ -1779,7 +1994,7 @@ func (p *Policy) checkCurlFileValue(name, val string) Decision {
 	if err != nil {
 		return deny("PoC guard: cannot resolve the payload file")
 	}
-	return CheckTargetPayloadFile(abs)
+	return p.checkPayloadFile(abs)
 }
 
 func hasProxyOverride(name string, args []string) bool {
@@ -2095,7 +2310,7 @@ func (p *Policy) checkExecutedScript(name string, args []string) Decision {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		return CheckTargetScriptFile(abs)
+		return p.checkScriptFile(abs)
 	}
 	return allow()
 }

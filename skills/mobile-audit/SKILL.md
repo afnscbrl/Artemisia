@@ -44,6 +44,11 @@ minimum needed to prove a finding.
 - Android: `frida -U -f <pkg> -l hook.js`, objection (`android sslpinning disable`,
   `android root detect`, `android hooking list activities`). Intercept with the harness
   proxy or Burp/mitmproxy and replay with `HttpRequest`.
+- Built-in lab helper: `Mobile action=manifest path=app.apk` maps exported
+  components and deep links; `Mobile action=devices|connect` handles network ADB;
+  `Mobile action=proxy` routes device traffic through the guard proxy;
+  `Mobile action=pinning-script` writes a Frida pinning bypass; `pinning-apply`
+  runs it. Device-mutating actions require `--mobile-lab` and a lab device.
 - iOS: frida/objection on a jailbroken or developer-signed build; otherwise use a
   network proxy and validate server-side behavior.
 - Prove findings with the smallest reproducible sequence and capture the exact

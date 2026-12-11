@@ -122,6 +122,9 @@ BFLA, function level:
 | jwt_tool | JWT attack automation | pip-installable; verify before use |
 | ffuf, kiterunner | endpoint brute force | verify container availability |
 | Burp Autorize, AuthMatrix | two-session authorization diffing | only where a Burp instance exists |
+| ManageSession + ReplayAcross | built-in roles, cookie jars, token extraction and authorization diff | prefer this for two-role BOLA/IDOR/BFLA proofs |
+| OASTURL + OASTEvents | blind SSRF/XXE/OOB callback evidence | cite the callback event id/path in the finding |
+| WebSocket + GRPC | first-party protocol testing | scope-checked; saves evidence |
 
 The upstream playbook also names Vespasian, Entropy, Escape DAST, FireTail, and api.sh; treat those as references until verified in this environment, and prefer the manual checklists over unverified tooling.
 

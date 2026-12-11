@@ -2,13 +2,8 @@ package cli
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,28 +19,32 @@ import (
 // Finding is one verified issue recorded by the agent. It is persisted as one
 // JSON object per line, next to the session transcript.
 type Finding struct {
-	ID          string   `json:"id"`
-	CreatedAt   string   `json:"created_at"`
-	UpdatedAt   string   `json:"updated_at,omitempty"`
-	Title       string   `json:"title"`
-	Severity    string   `json:"severity"`
-	Confidence  string   `json:"confidence,omitempty"`
-	Status      string   `json:"status,omitempty"`
-	Notes       string   `json:"notes,omitempty"`
-	VulnClass   string   `json:"vulnclass,omitempty"`
-	IntentID    string   `json:"intent_id,omitempty"`
-	Asset       string   `json:"asset,omitempty"`
-	Endpoint    string   `json:"endpoint,omitempty"`
-	File        string   `json:"file"`
-	Line        int      `json:"line"`
-	CWE         string   `json:"cwe,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Impact      string   `json:"impact,omitempty"`
-	Evidence    string   `json:"evidence,omitempty"`
-	Request     string   `json:"request,omitempty"`
-	Response    string   `json:"response,omitempty"`
-	Remediation string   `json:"remediation,omitempty"`
-	References  []string `json:"references,omitempty"`
+	ID              string   `json:"id"`
+	CreatedAt       string   `json:"created_at"`
+	UpdatedAt       string   `json:"updated_at,omitempty"`
+	Title           string   `json:"title"`
+	Severity        string   `json:"severity"`
+	Confidence      string   `json:"confidence,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	Notes           string   `json:"notes,omitempty"`
+	VulnClass       string   `json:"vulnclass,omitempty"`
+	IntentID        string   `json:"intent_id,omitempty"`
+	Asset           string   `json:"asset,omitempty"`
+	Endpoint        string   `json:"endpoint,omitempty"`
+	File            string   `json:"file"`
+	Line            int      `json:"line"`
+	CWE             string   `json:"cwe,omitempty"`
+	Description     string   `json:"description,omitempty"`
+	Impact          string   `json:"impact,omitempty"`
+	Evidence        string   `json:"evidence,omitempty"`
+	EvidenceRef     string   `json:"evidence_ref,omitempty"`
+	ProofBasis      string   `json:"proof_basis,omitempty"`
+	SecondRole      bool     `json:"second_role,omitempty"`
+	CounterEvidence string   `json:"counterevidence,omitempty"`
+	Request         string   `json:"request,omitempty"`
+	Response        string   `json:"response,omitempty"`
+	Remediation     string   `json:"remediation,omitempty"`
+	References      []string `json:"references,omitempty"`
 }
 
 // Retest is one verdict recorded against a finding.
@@ -237,32 +236,40 @@ func (f *findingStore) addRetest(findingID, verdict, notes string) (Retest, erro
 
 // httpToolInput is the HttpRequest schema.
 type httpToolInput struct {
-	Method          string            `json:"method"`
-	URL             string            `json:"url"`
-	Headers         map[string]string `json:"headers"`
-	Body            string            `json:"body"`
-	TimeoutSeconds  int               `json:"timeout_seconds"`
-	FollowRedirects *bool             `json:"follow_redirects"`
-	Insecure        bool              `json:"insecure"`
+	Method          string                 `json:"method"`
+	URL             string                 `json:"url"`
+	Headers         map[string]string      `json:"headers"`
+	Body            string                 `json:"body"`
+	TimeoutSeconds  int                    `json:"timeout_seconds"`
+	FollowRedirects *bool                  `json:"follow_redirects"`
+	Insecure        bool                   `json:"insecure"`
+	Role            string                 `json:"role"`
+	Extract         map[string]extractSpec `json:"extract"`
 }
 
 const maxHTTPRead = 5 << 20
 
-func newHTTPRequestTool(httpDir string, policy *guardrails.Policy, caCert string) tool.CoreTool {
+func newHTTPRequestTool(httpDir string, policy *guardrails.Policy, roles *roleStore, caCert string) tool.CoreTool {
 	return tool.Build(tool.Spec{
 		Name:        "HttpRequest",
-		Description: "Sends a single HTTP(S) request to an in-scope target and returns the status, response headers, a body preview, and the path of the saved full exchange. Use it for greybox/API testing instead of shelling out to curl so evidence is captured.",
-		Prompt:      "Provide method, url, optional headers, body, timeout_seconds, follow_redirects, and insecure (skip TLS verification only when the target uses a self-signed/known-bad certificate). Only request targets inside the authorized scope.",
+		Description: "Sends a single HTTP(S) request to an in-scope target and returns the status, response headers, a body preview, and the path of the saved full exchange. Use it for greybox/API testing instead of shelling out to curl so evidence is captured. Optional role selects a ManageSession identity (headers + cookie jar + variables), and extract saves response values into role variables for chained requests.",
+		Prompt:      "Provide method, url, optional headers, body, timeout_seconds, follow_redirects, insecure, optional role, and optional extract. extract maps a variable name to {from: header|cookie|json|regex|body, name, path, pattern, group}. Use {{var}} placeholders in url/headers/body. Only request targets inside the authorized scope.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"method":           map[string]any{"type": "string", "description": "HTTP method. Default GET."},
-				"url":              map[string]any{"type": "string", "description": "Absolute http:// or https:// URL."},
-				"headers":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-				"body":             map[string]any{"type": "string", "description": "Raw request body."},
+				"url":              map[string]any{"type": "string", "description": "Absolute http:// or https:// URL. Supports {{var}} placeholders."},
+				"headers":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Request headers; values support {{var}} placeholders."},
+				"body":             map[string]any{"type": "string", "description": "Raw request body; supports {{var}} placeholders."},
 				"timeout_seconds":  map[string]any{"type": "integer", "description": "Request timeout in seconds. Default 30."},
 				"follow_redirects": map[string]any{"type": "boolean", "description": "Follow redirects. Default false so the raw response is preserved."},
 				"insecure":         map[string]any{"type": "boolean", "description": "Skip TLS certificate verification."},
+				"role":             map[string]any{"type": "string", "description": "ManageSession role name for headers, cookies and vars."},
+				"extract": map[string]any{
+					"type":                 "object",
+					"description":          "Map of variable name -> {from: header|cookie|json|regex|body, name, path, pattern, group}. Values are saved to the role (or global when role is empty) and are not echoed.",
+					"additionalProperties": map[string]any{"type": "object"},
+				},
 			},
 			"required": []any{"url"},
 		},
@@ -273,149 +280,99 @@ func newHTTPRequestTool(httpDir string, policy *guardrails.Policy, caCert string
 			if err := json.Unmarshal(raw, &in); err != nil {
 				return tool.Errorf("invalid input: " + err.Error()), nil
 			}
-			method := strings.ToUpper(strings.TrimSpace(in.Method))
-			if method == "" {
-				method = http.MethodGet
-			}
-			u, err := url.Parse(strings.TrimSpace(in.URL))
-			if err != nil || u.Scheme == "" || u.Host == "" {
-				return tool.Errorf("invalid url: " + in.URL), nil
-			}
-			if u.Scheme != "http" && u.Scheme != "https" {
-				return tool.Errorf("only http and https are supported"), nil
-			}
-			if policy != nil {
-				if d := policy.CheckURL(u.String()); d.Action != guardrails.ActionAllow {
-					return tool.Errorf("guardrail denied: " + d.Reason), nil
-				}
-			}
-			if d := guardrails.CheckTargetPayload(u.String(), in.Headers, in.Body); d.Action != guardrails.ActionAllow {
-				return tool.Errorf("guardrail denied: " + d.Reason), nil
-			}
-			timeout := time.Duration(in.TimeoutSeconds) * time.Second
-			if timeout <= 0 {
-				timeout = 30 * time.Second
-			}
-			follow := in.FollowRedirects != nil && *in.FollowRedirects
-			tlsCfg := &tls.Config{InsecureSkipVerify: in.Insecure} //nolint:gosec // opt-in for target testing
-			if !in.Insecure && strings.TrimSpace(caCert) != "" {
-				pem, err := os.ReadFile(caCert)
-				if err != nil {
-					return tool.Errorf("read proxy CA: " + err.Error()), nil
-				}
-				pool := x509.NewCertPool()
-				if !pool.AppendCertsFromPEM(pem) {
-					return tool.Errorf("proxy CA contains no PEM certificates"), nil
-				}
-				tlsCfg.RootCAs = pool
-			}
-			transport := &http.Transport{TLSClientConfig: tlsCfg}
-			if policy != nil && policy.ProxyURL != "" {
-				if pu, err := url.Parse(policy.ProxyURL); err == nil {
-					transport.Proxy = http.ProxyURL(pu)
-				}
-			}
-			client := &http.Client{
-				Timeout:   timeout,
-				Transport: transport,
-				CheckRedirect: func(req *http.Request, via []*http.Request) error {
-					if !follow {
-						return http.ErrUseLastResponse
-					}
-					if policy != nil {
-						if d := policy.CheckURL(req.URL.String()); d.Action != guardrails.ActionAllow {
-							return fmt.Errorf("guardrail denied redirect: %s", d.Reason)
-						}
-					}
-					return nil
-				},
-			}
-			var body io.Reader
-			if in.Body != "" {
-				body = strings.NewReader(in.Body)
-			}
-			req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+			out, err := doHTTP(ctx, in, policy, roles, caCert, httpDir, "req")
 			if err != nil {
-				return tool.Errorf("build request: " + err.Error()), nil
+				return tool.Errorf(err.Error()), nil
 			}
-			for k, v := range in.Headers {
-				req.Header.Set(k, v)
+			var b strings.Builder
+			fmt.Fprintf(&b, "%s %s\n", out.Proto, out.Status)
+			b.WriteString(out.HeaderText)
+			if out.Role != "" {
+				fmt.Fprintf(&b, "\n<role: %s>", out.Role)
 			}
-			if in.Body != "" && req.Header.Get("Content-Type") == "" {
-				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if len(out.SavedVars) > 0 {
+				fmt.Fprintf(&b, "\n<saved variables: %s>", strings.Join(out.SavedVars, ", "))
 			}
-			resp, err := client.Do(req)
-			if err != nil {
-				return tool.Errorf("request failed: " + err.Error()), nil
+			if out.ExtractErr != "" {
+				fmt.Fprintf(&b, "\n<extract error: %s>", out.ExtractErr)
 			}
-			defer resp.Body.Close()
-			rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPRead+1))
-			if err != nil {
-				return tool.Errorf("read response: " + err.Error()), nil
-			}
-			truncated := len(rawBody) > maxHTTPRead
-			if truncated {
-				rawBody = rawBody[:maxHTTPRead]
-			}
-
-			var hdr strings.Builder
-			fmt.Fprintf(&hdr, "%s %s\n", resp.Proto, resp.Status)
-			keys := make([]string, 0, len(resp.Header))
-			for k := range resp.Header {
-				keys = append(keys, k)
-			}
-			sortStrings(keys)
-			for _, k := range keys {
-				for _, v := range resp.Header.Values(k) {
-					fmt.Fprintf(&hdr, "%s: %s\n", k, v)
-				}
-			}
-
-			bodyText := string(rawBody)
-			contentType := resp.Header.Get("Content-Type")
-			if !looksTextual(contentType, rawBody) {
-				bodyText = fmt.Sprintf("<binary response: %d bytes>", len(rawBody))
-			}
-
-			saved := ""
-			if err := os.MkdirAll(httpDir, 0o700); err == nil {
-				name := fmt.Sprintf("%d-%s.exchange.txt", time.Now().UnixNano(), sanitizeMethod(method))
-				saved = filepath.Join(httpDir, name)
-				var b strings.Builder
-				fmt.Fprintf(&b, ">>> REQUEST\n%s %s\n", method, u.String())
-				for k, v := range in.Headers {
-					fmt.Fprintf(&b, "%s: %s\n", k, v)
-				}
-				if in.Body != "" {
-					b.WriteString("\n")
-					b.WriteString(in.Body)
-				}
-				b.WriteString("\n\n<<< RESPONSE\n")
-				b.WriteString(hdr.String())
-				b.WriteString("\n")
-				b.WriteString(bodyText)
-				if truncated {
-					b.WriteString("\n<truncated at 5 MiB>")
-				}
-				_ = os.WriteFile(saved, []byte(b.String()), 0o600)
-			}
-
-			var out strings.Builder
-			fmt.Fprintf(&out, "%s\n%s\n", resp.Proto, resp.Status)
-			out.WriteString(hdr.String())
-			out.WriteString("\n")
+			b.WriteString("\n")
 			const preview = 60000
-			if len(bodyText) > preview {
-				fmt.Fprintf(&out, "%s\n\n<body truncated, %d bytes total; full exchange: %s>", bodyText[:preview], len(rawBody), saved)
+			if len(out.BodyText) > preview {
+				fmt.Fprintf(&b, "%s\n\n<body truncated, %d bytes total; full exchange: %s>", out.BodyText[:preview], out.Length, out.Saved)
 			} else {
-				out.WriteString(bodyText)
-				if saved != "" {
-					fmt.Fprintf(&out, "\n\n<full exchange: %s>", saved)
+				b.WriteString(out.BodyText)
+				if out.Saved != "" {
+					fmt.Fprintf(&b, "\n\n<full exchange: %s>", out.Saved)
 				}
 			}
-			return tool.Text(out.String()), nil
+			return tool.Text(b.String()), nil
 		},
 	})
+}
+
+// validateFindingGates enforces the minimum evidence contract behind the
+// finding quality gates. It is deliberately about proof, not prose: a finding
+// without evidence, a claimed live proof without a replayable exchange, or an
+// access-control claim without a second role is rejected before it reaches the
+// store and the report.
+func validateFindingGates(rec *Finding) error {
+	rec.ProofBasis = strings.ToLower(strings.TrimSpace(rec.ProofBasis))
+	if rec.ProofBasis == "" {
+		if strings.TrimSpace(rec.Request) != "" || strings.TrimSpace(rec.Response) != "" || strings.TrimSpace(rec.EvidenceRef) != "" {
+			rec.ProofBasis = "executed"
+		} else {
+			rec.ProofBasis = "static"
+		}
+	}
+	switch rec.ProofBasis {
+	case "executed", "static", "inconclusive":
+	default:
+		return fmt.Errorf("proof_basis must be executed, static or inconclusive")
+	}
+	if strings.TrimSpace(rec.Evidence) == "" {
+		return fmt.Errorf("evidence is required: include the command output, trace, diff or OAST event that proves the finding")
+	}
+	if rec.Status == "confirmed" && rec.ProofBasis == "inconclusive" {
+		return fmt.Errorf("a confirmed finding cannot use proof_basis=inconclusive; record it as pending or provide executed/static proof")
+	}
+	if rec.Status == "confirmed" && rec.ProofBasis == "executed" {
+		if strings.TrimSpace(rec.Request) == "" && strings.TrimSpace(rec.Response) == "" && strings.TrimSpace(rec.EvidenceRef) == "" {
+			return fmt.Errorf("executed proof requires request/response or evidence_ref: attach the exact exchange that proves it")
+		}
+	}
+	if rec.Status == "confirmed" && rec.ProofBasis == "static" && strings.TrimSpace(rec.Impact) == "" {
+		return fmt.Errorf("static proof requires impact: state the demonstrated security consequence")
+	}
+	if rec.Status == "confirmed" && rec.ProofBasis == "executed" && isAccessControlFinding(rec) && !rec.SecondRole {
+		return fmt.Errorf("access-control findings need second_role=true: reproduce with a second account/role, or record the candidate as pending/false_positive")
+	}
+	return nil
+}
+
+// isAccessControlFinding classifies the vuln class / CWE as an authorization
+// boundary claim, which needs two identities to be proven at runtime.
+func isAccessControlFinding(rec *Finding) bool {
+	var b strings.Builder
+	for _, r := range strings.ToLower(rec.VulnClass + " " + rec.CWE) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	s := " " + strings.Join(strings.Fields(b.String()), " ") + " "
+	for _, w := range []string{"idor", "bola", "bfla", "authz", "authorization", "access control", "broken access", "privilege escalation", "tenant", "object level"} {
+		if strings.Contains(s, " "+w+" ") {
+			return true
+		}
+	}
+	for _, cwe := range []string{"cwe 284", "cwe 285", "cwe 639", "cwe 862", "cwe 863"} {
+		if strings.Contains(s, " "+cwe+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 func newRecordFindingTool(store *findingStore, rt *rsiRuntime) tool.CoreTool {
@@ -431,30 +388,34 @@ func newWorkerRecordFindingTool(store *findingStore, rt *rsiRuntime, intentID st
 func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID string, worker bool) tool.CoreTool {
 	return tool.Build(tool.Spec{
 		Name:        "RecordFinding",
-		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory (default: <working dir>/artemisia/findings). Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence (request/response, payload) that proves it.",
-		Prompt:      "Provide a short title, severity (info|low|medium|high|critical), confidence (low|medium|high), the affected asset/endpoint, the source file and line that contain the vulnerability, and evidence. Status defaults to confirmed; use false_positive/duplicate/ignored/risk_accepted when the issue did not hold. Severity should reflect demonstrated impact, not speculation. The report is regenerated automatically when the finding is revalidated with RetestFinding or UpdateFindingStatus.",
+		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory (default: <working dir>/artemisia/findings). Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence that proves it. The tool enforces the finding quality gates: evidence is mandatory, an executed proof needs replayable request/response (or an evidence reference), and a confirmed access-control finding needs a second role/session.",
+		Prompt:      "Provide a short title, severity (info|low|medium|high|critical), confidence (low|medium|high), the affected asset/endpoint, the source file and line that contain the vulnerability, description, impact, evidence, proof_basis (executed|static), and request/response (or evidence_ref). For access-control classes (IDOR/BOLA/BFLA/authz), set second_role=true only after a second account or role proves the boundary; otherwise record the finding as status=false_positive/pending or lower confidence. Add counterevidence for any check that could invalidate the finding. Status defaults to confirmed; use false_positive/duplicate/ignored/risk_accepted when the issue did not hold. Severity should reflect demonstrated impact, not speculation. The report is regenerated automatically when the finding is revalidated with RetestFinding or UpdateFindingStatus.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"title":       map[string]any{"type": "string"},
-				"severity":    map[string]any{"type": "string", "enum": []any{"info", "low", "medium", "high", "critical"}},
-				"confidence":  map[string]any{"type": "string", "enum": []any{"low", "medium", "high"}},
-				"status":      map[string]any{"type": "string", "enum": []any{"confirmed", "resolved", "fixed", "false_positive", "duplicate", "ignored", "risk_accepted", "pending", "in_progress"}, "description": "Disposition. Default confirmed."},
-				"vulnclass":   map[string]any{"type": "string", "description": "Short vulnerability class (idor, ssrf, xss, auth-bypass, ...). Used as the RSI cue."},
-				"asset":       map[string]any{"type": "string"},
-				"endpoint":    map[string]any{"type": "string"},
-				"file":        map[string]any{"type": "string", "description": "Path of the source file that contains the vulnerability (for dynamic-only findings, the saved request/trace path)."},
-				"line":        map[string]any{"type": "integer", "description": "1-based line number in that file where the vulnerability was found."},
-				"cwe":         map[string]any{"type": "string", "description": "e.g. CWE-639, or a comma-separated list."},
-				"description": map[string]any{"type": "string"},
-				"impact":      map[string]any{"type": "string"},
-				"evidence":    map[string]any{"type": "string"},
-				"request":     map[string]any{"type": "string"},
-				"response":    map[string]any{"type": "string"},
-				"remediation": map[string]any{"type": "string"},
-				"references":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"title":           map[string]any{"type": "string"},
+				"severity":        map[string]any{"type": "string", "enum": []any{"info", "low", "medium", "high", "critical"}},
+				"confidence":      map[string]any{"type": "string", "enum": []any{"low", "medium", "high"}},
+				"status":          map[string]any{"type": "string", "enum": []any{"confirmed", "resolved", "fixed", "false_positive", "duplicate", "ignored", "risk_accepted", "pending", "in_progress"}, "description": "Disposition. Default confirmed."},
+				"vulnclass":       map[string]any{"type": "string", "description": "Short vulnerability class (idor, ssrf, xss, auth-bypass, ...). Used as the RSI cue."},
+				"asset":           map[string]any{"type": "string"},
+				"endpoint":        map[string]any{"type": "string"},
+				"file":            map[string]any{"type": "string", "description": "Path of the source file that contains the vulnerability (for dynamic-only findings, the saved request/trace path)."},
+				"line":            map[string]any{"type": "integer", "description": "1-based line number in that file where the vulnerability was found."},
+				"cwe":             map[string]any{"type": "string", "description": "e.g. CWE-639, or a comma-separated list."},
+				"description":     map[string]any{"type": "string"},
+				"impact":          map[string]any{"type": "string"},
+				"evidence":        map[string]any{"type": "string", "description": "Mandatory proof: command output, decoded value, trace, diff, or OAST event that demonstrates the issue."},
+				"evidence_ref":    map[string]any{"type": "string", "description": "Path or id of the saved capture/OAST event backing the finding (for example an HttpRequest exchange path)."},
+				"proof_basis":     map[string]any{"type": "string", "enum": []any{"executed", "static", "inconclusive"}, "description": "executed = a live request/tool run proved it; static = source/binary trace only; inconclusive = candidate."},
+				"second_role":     map[string]any{"type": "boolean", "description": "Access-control findings: true only when a second account/role proved the boundary."},
+				"counterevidence": map[string]any{"type": "string", "description": "Checks that could invalidate the finding and their result (denied by server, same-tenant response, sanitizer applies, etc.)."},
+				"request":         map[string]any{"type": "string"},
+				"response":        map[string]any{"type": "string"},
+				"remediation":     map[string]any{"type": "string"},
+				"references":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			},
-			"required": []any{"title", "severity", "description", "file", "line"},
+			"required": []any{"title", "severity", "description", "file", "line", "evidence"},
 		},
 		// Recording a finding writes only a local session artifact and its RSI
 		// memory; it never touches the target, so it stays available in read-only.
@@ -479,6 +440,9 @@ func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID strin
 			}
 			if strings.TrimSpace(rec.Status) == "" {
 				rec.Status = "confirmed"
+			}
+			if err := validateFindingGates(&rec); err != nil {
+				return tool.Errorf(err.Error()), nil
 			}
 			if intentID != "" {
 				rec.IntentID = intentID

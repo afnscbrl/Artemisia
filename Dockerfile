@@ -16,6 +16,7 @@
 #   FRIDA_VERSION            frida version installed in the venv
 #   FRIDA_TOOLS_VERSION      frida-tools version installed in the venv
 #   OBJECTION_VERSION        objection version installed in the venv
+#   GRPCURL_VERSION          grpcurl version installed for the GRPC tool
 #
 # The image is unprivileged (UID/GID 10001), read-only-root friendly, and ships
 # web/HTTP, source-review, mobile (apktool/jadx/adb/aapt/frida/objection),
@@ -41,12 +42,18 @@ COPY cmd ./cmd
 COPY cli ./cli
 COPY config ./config
 COPY guardrails ./guardrails
+COPY oast ./oast
 COPY orchestrator ./orchestrator
 COPY rsi ./rsi
 
 ARG VERSION=dev
 RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
       -o /out/artemisia ./cmd/artemisia
+
+# grpcurl backs the GRPC tool (P1.4). Pin the version; it is copied into the
+# runtime image below.
+ARG GRPCURL_VERSION=1.9.3
+RUN GOBIN=/out go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v${GRPCURL_VERSION}
 
 FROM ${RUNTIME_IMAGE} AS runtime
 
@@ -149,6 +156,7 @@ RUN groupadd --gid 10001 artemisia \
  && chmod 0700 /data/sessions /data/rsi /data/home
 
 COPY --from=build /out/artemisia /usr/local/bin/artemisia
+COPY --from=build /out/grpcurl /usr/local/bin/grpcurl
 COPY --chown=root:root skills/ /opt/artemisia/skills/
 COPY --chown=root:root docker/container.json /etc/artemisia/artemisia.json
 

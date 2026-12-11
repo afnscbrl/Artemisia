@@ -1,3 +1,5 @@
+> **LEGACY / HISTORICAL — not part of this tree.** This document describes the removed PostgreSQL web product. It does not apply to the database-free CLI harness. Current docs: [docs/README.md](README.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # LLM Context Size Telemetry (P3.5 Phase A)
 
 Size-only per-call telemetry runs for every `llmrec` `Stream` and `Complete` call. It is **on by default**; `ARTEMISIA_CONTEXT_TELEMETRY=0|false|off|no` disables it explicitly, and then no request sizing runs and no rows are written to PostgreSQL.

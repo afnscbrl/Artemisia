@@ -1,3 +1,5 @@
+> **LEGACY / HISTORICAL — not part of this tree.** This document describes the removed PostgreSQL web product. It does not apply to the database-free CLI harness. Current docs: [docs/README.md](README.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Opt-in SOCKS5 UDP ASSOCIATE & Raw UDP Recording (P4.1c)
 
 Artemisia extends the opt-in SOCKS5 inbound listener with **RFC 1928 `UDP ASSOCIATE` (`0x03`)**, **IPv4 first**, enforcing per-datagram destination policy and recording forwarded datagrams separately from HTTP traffic in SQLite. Transparent UDP (`IP_RECVORIGDSTADDR`) is out of scope here and planned separately (C2).

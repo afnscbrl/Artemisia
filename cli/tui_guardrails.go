@@ -126,7 +126,7 @@ func (m *tuiModel) editGuardrail() {
 		return
 	case "scope":
 		initial := strings.Join(m.app.cfg.Scope, ", ")
-		m.openGuardEditor("Authorized scope", "Comma/space separated: domain, *.domain, IP/CIDR or URL. Blank = loopback only.", initial, func(v string) {
+		m.openGuardEditor("Authorized scope", "Comma/space separated: host, *.host, IP/CIDR, URL, URL:port/path prefix, or !exclusion. Blank = loopback only.", initial, func(v string) {
 			entries := splitScopeList(v)
 			if err := p.SetEgress(entries, m.app.cfg.AllowEgress); err != nil {
 				m.appendActivity("guardrails: " + err.Error())
@@ -138,7 +138,7 @@ func (m *tuiModel) editGuardrail() {
 		return
 	case "allow-egress":
 		initial := strings.Join(m.app.cfg.AllowEgress, ", ")
-		m.openGuardEditor("Egress allowlist", "Extra allowed targets (same forms as scope: domain, *.domain, IP/CIDR or URL). Blank clears the extra list.", initial, func(v string) {
+		m.openGuardEditor("Egress allowlist", "Extra allowed targets (same forms as scope, including URL paths and !exclusions). Blank clears the extra list.", initial, func(v string) {
 			entries := splitScopeList(v)
 			if err := p.SetEgress(m.app.cfg.Scope, entries); err != nil {
 				m.appendActivity("guardrails: " + err.Error())

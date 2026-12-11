@@ -12,6 +12,7 @@ import (
 
 	"github.com/afnscbrl/Artemisia/config"
 	"github.com/afnscbrl/Artemisia/guardrails"
+	"github.com/afnscbrl/Artemisia/oast"
 	"github.com/afnscbrl/Artemisia/orchestrator"
 	"github.com/afnscbrl/Norma/agentcore"
 	"github.com/afnscbrl/Norma/compaction"
@@ -42,6 +43,8 @@ type app struct {
 	findings  *findingStore
 	surface   *surfaceStore
 	coverage  *coverageStore
+	roles     *roleStore
+	oast      *oast.Server
 	rsi       *rsiRuntime
 	policy    *guardrails.Policy
 	proxy     *guardrails.Proxy
@@ -304,6 +307,25 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		retestPath: filepath.Join(sessionDir, "retests.jsonl"),
 		reportDir:  reportDir,
 	}
+	roles, err := newRoleStore(sessionDir)
+	if err != nil {
+		return nil, fmt.Errorf("session roles: %w", err)
+	}
+	var oastSrv *oast.Server
+	oastMode := strings.ToLower(strings.TrimSpace(cfg.OAST))
+	if oastMode == "" {
+		oastMode = "off"
+	}
+	if oastMode != "off" {
+		oastSrv, err = oast.New(oast.Config{
+			ListenAddr: cfg.OASTListen,
+			PublicURL:  cfg.OASTURL,
+			SessionDir: sessionDir,
+		})
+		if err != nil {
+			log.Printf("[oast] disabled: %v", err)
+		}
+	}
 	httpDir := filepath.Join(sessionDir, "http")
 	surface := &surfaceStore{
 		endpointPath: filepath.Join(sessionDir, "endpoints.jsonl"),
@@ -338,6 +360,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		AllowAllEgress:   cfg.AllowAllEgress,
 		Offline:          cfg.Offline,
 		StrictEgress:     cfg.StrictEgress,
+		PocGuard:         cfg.PocGuard,
 		SandboxEnabled:   sandbox.Enabled,
 		Approve:          cb.approve,
 		Noise:            noise,
@@ -350,10 +373,20 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		return nil, fmt.Errorf("guardrail egress proxy: %w", err)
 	}
 	policy.ProxyURL = proxy.URL()
+	if oastSrv != nil {
+		policy.SetCallbackHosts([]string{oastSrv.Host()})
+	}
 
 	tools := tool.DefaultTools()
 	tools = append(tools,
-		newHTTPRequestTool(httpDir, policy, cfg.ProxyCA),
+		newHTTPRequestTool(httpDir, policy, roles, cfg.ProxyCA),
+		newManageSessionTool(roles),
+		newReplayAcrossTool(httpDir, policy, roles, cfg.ProxyCA),
+		newWebSocketTool(filepath.Join(sessionDir, "websocket"), policy, roles, cfg.ProxyCA),
+		newGRPCTool(filepath.Join(sessionDir, "grpc"), policy, roles, cfg.ProxyCA),
+		newOASTURLTool(oastSrv),
+		newOASTEventsTool(oastSrv),
+		newOASTClearTool(oastSrv),
 		newRecordFindingTool(findings, rt),
 		newUpdateFindingStatusTool(findings, rt),
 		newRetestFindingTool(findings, rt),
@@ -366,6 +399,11 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		newListInputsTool(surface),
 		tool.NewWebFetch(tool.WebFetchConfig{Proxy: policy.ProxyURL, CACert: cfg.ProxyCA}),
 	)
+	tools = append(tools, newScannerTools(cfg.Scanners, sessionDir, policy)...)
+	if cfg.MobileLab && cfg.StrictEgress {
+		log.Printf("[mobile-lab] --strict-egress does not confine the Mobile tool's adb/frida processes; keep the device on an isolated lab network")
+	}
+	tools = append(tools, newMobileTool(sessionDir, policy, cfg.MobileLab))
 	if cfg.WebSearch && !cfg.Offline {
 		ws, err := tool.NewWebSearch(tool.WebSearchConfig{Backend: cfg.WebSearchBackend})
 		if err == nil {
@@ -440,7 +478,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 
 	return &app{
 		cfg: cfg, sess: sess, prov: prov, swapper: sp, skills: skills, skillHub: skillHub,
-		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, rsi: rt, policy: policy, proxy: proxy,
+		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, roles: roles, oast: oastSrv, rsi: rt, policy: policy, proxy: proxy,
 		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
 		context: ctxText, contextPath: contextPath,
 		autoWorkers: normalizedWorkers(cfg.AutoWorkers),
@@ -457,6 +495,9 @@ func (h *app) Close() error {
 	}
 	if h.proxy != nil {
 		_ = h.proxy.Close()
+	}
+	if h.oast != nil {
+		_ = h.oast.Close()
 	}
 	if h.mcp != nil {
 		h.mcp.Close()

@@ -127,6 +127,9 @@ func renderFindingReport(f Finding, retests []Retest) string {
 		{"Status note", f.Notes},
 		{"Vulnerability class", f.VulnClass},
 		{"CWE", f.CWE},
+		{"Proof basis", f.ProofBasis},
+		{"Second role", boolCell(f.SecondRole)},
+		{"Evidence reference", f.EvidenceRef},
 		{"Asset", f.Asset},
 		{"Endpoint", f.Endpoint},
 		{"File", f.File},
@@ -145,6 +148,7 @@ func renderFindingReport(f Finding, retests []Retest) string {
 	textSection(&b, "Description", f.Description)
 	textSection(&b, "Impact", f.Impact)
 	textSection(&b, "Evidence", f.Evidence)
+	textSection(&b, "Counterevidence", f.CounterEvidence)
 	codeSection(&b, "Request", "http", f.Request)
 	codeSection(&b, "Response", "http", f.Response)
 	textSection(&b, "Remediation", f.Remediation)
@@ -213,6 +217,13 @@ func lineNumber(line int) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", line)
+}
+
+func boolCell(v bool) string {
+	if v {
+		return "yes"
+	}
+	return ""
 }
 
 // tableCell keeps free text on one Markdown table row.

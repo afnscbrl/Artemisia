@@ -69,15 +69,21 @@ type Config struct {
 	AllowInstall bool     `json:"allow_install"`
 	// AllowDangerous is the legacy master switch: it enables all three
 	// dangerous categories below.
-	AllowDangerous   bool   `json:"allow_dangerous"`
-	AllowHostControl bool   `json:"allow_host_control"`
-	AllowRawNetwork  bool   `json:"allow_raw_network"`
-	AllowInlineCode  bool   `json:"allow_inline_code"`
-	AllowAllEgress   bool   `json:"allow_all_egress"`
-	Offline          bool   `json:"offline"`
-	StrictEgress     bool   `json:"strict_egress"`
-	Noise            string `json:"noise"`
-	Sandbox          string `json:"sandbox"`
+	AllowDangerous   bool     `json:"allow_dangerous"`
+	AllowHostControl bool     `json:"allow_host_control"`
+	AllowRawNetwork  bool     `json:"allow_raw_network"`
+	AllowInlineCode  bool     `json:"allow_inline_code"`
+	AllowAllEgress   bool     `json:"allow_all_egress"`
+	Offline          bool     `json:"offline"`
+	StrictEgress     bool     `json:"strict_egress"`
+	PocGuard         string   `json:"poc_guard"`
+	OAST             string   `json:"oast"`
+	OASTURL          string   `json:"oast_url"`
+	OASTListen       string   `json:"oast_listen"`
+	Scanners         []string `json:"scanners"`
+	MobileLab        bool     `json:"mobile_lab"`
+	Noise            string   `json:"noise"`
+	Sandbox          string   `json:"sandbox"`
 }
 
 func defaultConfig() Config {
@@ -102,9 +108,22 @@ func defaultConfig() Config {
 		AutoMaxIntents:  0, // 0 = initial total intent budget sized from the repo
 		AutoWorkers:     2,
 		AutoWorkerTurns: 40,
+		PocGuard:        "enforce",
+		OAST:            "off",
+		OASTListen:      "127.0.0.1:0",
 		Noise:           "off",
 		Sandbox:         "auto",
 	}
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // loadConfig reads the first existing config file from candidates and then
@@ -287,19 +306,25 @@ func applyEnv(cfg *Config) {
 	cfg.AllowInlineCode = envBool("ARTEMISIA_ALLOW_INLINE_CODE", cfg.AllowInlineCode)
 	cfg.AllowAllEgress = envBool("ARTEMISIA_ALLOW_ALL_EGRESS", cfg.AllowAllEgress)
 	cfg.Offline = envBool("ARTEMISIA_OFFLINE", cfg.Offline)
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_POC_GUARD")); v != "" {
+		cfg.PocGuard = v
+	}
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_OAST")); v != "" {
+		cfg.OAST = v
+	}
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_OAST_URL")); v != "" {
+		cfg.OASTURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_OAST_LISTEN")); v != "" {
+		cfg.OASTListen = v
+	}
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_SCANNERS")); v != "" {
+		cfg.Scanners = splitList(v)
+	}
+	cfg.MobileLab = envBool("ARTEMISIA_MOBILE_LAB", cfg.MobileLab)
 	cfg.StrictEgress = envBool("ARTEMISIA_STRICT_EGRESS", cfg.StrictEgress)
 	set(&cfg.Noise, "ARTEMISIA_NOISE_PROFILE")
 	set(&cfg.Sandbox, "ARTEMISIA_SANDBOX")
-}
-
-func splitList(v string) []string {
-	var out []string
-	for _, p := range strings.Split(v, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func envBool(name string, def bool) bool {

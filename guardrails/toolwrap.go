@@ -24,7 +24,7 @@ func Wrap(inner tool.CoreTool, p *Policy, s *Sandbox) tool.CoreTool {
 	case "web_search":
 		return &offlineGuard{CoreTool: inner, policy: p}
 	case "WebFetch":
-		return &payloadGuard{CoreTool: inner}
+		return &payloadGuard{CoreTool: inner, policy: p}
 	default:
 		return inner
 	}
@@ -125,6 +125,7 @@ func (g *offlineGuard) Call(ctx context.Context, input json.RawMessage, tc *tool
 
 type payloadGuard struct {
 	tool.CoreTool
+	policy *Policy
 }
 
 func (g *payloadGuard) Call(ctx context.Context, input json.RawMessage, tc *tool.ToolContext) (tool.Result, error) {
@@ -132,7 +133,13 @@ func (g *payloadGuard) Call(ctx context.Context, input json.RawMessage, tc *tool
 		URL string `json:"url"`
 	}
 	if err := json.Unmarshal(input, &in); err == nil && in.URL != "" {
-		if d := CheckTargetPayload(in.URL, nil, ""); d.Action != ActionAllow {
+		var d Decision
+		if g.policy != nil {
+			d = g.policy.CheckTargetPayload(ctx, in.URL, nil, "")
+		} else {
+			d = CheckTargetPayload(in.URL, nil, "")
+		}
+		if d.Action != ActionAllow {
 			return tool.Errorf("guardrail denied: " + d.Reason), nil
 		}
 	}

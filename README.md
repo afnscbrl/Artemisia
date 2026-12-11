@@ -8,7 +8,8 @@ Self-hosted, model-agnostic, and terminal-first. It behaves like an
 opencode/pi-style agent: you talk to it in a terminal, it reads code, runs
 tools, sends HTTP requests, reverse-engineers mobile packages, and records
 findings with evidence. Sessions are append-only JSONL files on disk — no
-PostgreSQL, no SQLite, no server process.
+PostgreSQL, no SQLite, no external server process. (The optional OAST callback
+listener runs in-process on loopback.)
 
 [![License](https://img.shields.io/badge/license-see%20LICENSE-6b34db)](LICENSE)
 
@@ -24,6 +25,7 @@ This tree contains **only the harness/TUI**:
 - `cli` — the interactive TUI, REPL, tools, sessions and autonomous loop.
 - `config` — runtime path resolution.
 - `guardrails` — scope/egress/command/filesystem policy and the sandbox.
+- `oast` — local out-of-band callback receiver.
 - `orchestrator` — the planner/worker loop.
 - `rsi` — evidence-gated lesson memory.
 - `skills` — procedure packs loaded at runtime.
@@ -73,8 +75,9 @@ limits. Only the target tree (`/work`) and the artifact directory (`/data`,
 persisted in `./.container/data`) are writable, and API keys are passed at
 runtime — never baked into the image. It ships mobile (`apktool`, `jadx`, `adb`,
 `frida`, `objection`), browser (Chromium + Playwright CLI) and pip tooling by
-default; extra scanners are opt-in. Details, threat model, shell usage, toolset
-extension and network guidance are in [`docs/container.md`](docs/container.md).
+default, plus `grpcurl` for gRPC; extra scanners are opt-in. Details, threat
+model, shell usage, toolset extension and network guidance are in
+[`docs/container.md`](docs/container.md).
 
 ## Quick start
 
@@ -111,8 +114,12 @@ TUI also prints the active id on exit so it can be passed back to either flag.
 | Area | Tools |
 | --- | --- |
 | Whitebox review | Read, Glob, Grep, Edit, MultiEdit, Bash, `Skill(codeaudit, patch-diff, third-party-code-review)` |
-| API / HTTP testing | `HttpRequest` (captures the full exchange), WebFetch, optional `WebSearch` (`--web-search`), replayable evidence |
-| Mobile | Bash (`apktool`, `jadx`, `frida`, `objection`), `Skill(rea)` for APK/IPA/binary RE, `Skill(mobile-audit)` |
+| API / HTTP testing | `HttpRequest` (HTTP/2, captures the full exchange), WebFetch, optional `WebSearch` (`--web-search`), replayable evidence |
+| Auth / greybox | `ManageSession` roles (headers, cookie jars, vars), `HttpRequest role=`/`extract`, `ReplayAcross` role diff |
+| Protocols | `WebSocket` (frames + transcript), `GRPC` (grpcurl list/describe/invoke) |
+| Blind vulns | `OASTURL` / `OASTEvents` / `OASTClear` out-of-band callbacks |
+| Mobile | Bash (`apktool`, `jadx`, `frida`, `objection`), `Mobile` (manifest map, device proxy/CA, pinning script), `Skill(rea)`, `Skill(mobile-audit)` |
+| Scanners | Opt-in `--scanners nuclei,ffuf,sqlmap,semgrep,gitleaks` → `RunScanner`, `ImportScan`, `ListScanResults` |
 | Browser flows | `Skill(playwright-cli)` |
 | Findings | `RecordFinding` / `ListFindings` → JSONL store + one Markdown report per finding |
 | RSI | `SearchLessons` (relevant lessons for the current intent) / `ListLessons` → evidence-gated memory |
@@ -265,6 +272,10 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 | API base URL | `--base-url` | `ARTEMISIA_LLM_BASE_URL` |
 | API key | `--api-key` | `ARTEMISIA_LLM_API_KEY` (or the provider's own env) |
 | Target proxy | `--proxy` | `ARTEMISIA_PROXY` |
+| PoC payload policy | `--poc-guard` | `ARTEMISIA_POC_GUARD` |
+| OAST receiver | `--oast` / `--oast-url` / `--oast-listen` | `ARTEMISIA_OAST*` |
+| Deterministic scanners | `--scanners` | `ARTEMISIA_SCANNERS` |
+| Mobile lab | `--mobile-lab` | `ARTEMISIA_MOBILE_LAB` |
 | Target proxy CA | `--proxy-ca` | `ARTEMISIA_PROXY_CA` |
 | Model proxy | `--llm-proxy` | `ARTEMISIA_LLM_PROXY` |
 | Sessions directory | `--sessions` | `ARTEMISIA_SESSIONS_DIR` |
@@ -323,7 +334,11 @@ Every session writes:
 ### Per-finding Markdown reports
 
 Every finding recorded with `RecordFinding` must include the **file and line**
-where the vulnerability was found (`file` + `line`). As soon as the finding is
+where the vulnerability was found (`file` + `line`) and **evidence**. The tool
+enforces the finding gates: an executed proof needs request/response or an
+`evidence_ref`, a static proof needs a stated impact, and a confirmed
+access-control finding (IDOR/BOLA/BFLA/authz) needs `second_role=true`. A
+scanner hit, crash or string match is recorded as a candidate, not a finding. As soon as the finding is
 created, a Markdown report is written to the findings directory (default
 `<working dir>/artemisia/findings/`, override with `--findings-dir`). The
 `<working dir>/artemisia/` folder is created automatically and contains a
@@ -372,8 +387,11 @@ roots are normalised (relative paths resolve against the working directory),
 deduplicated, and take effect immediately for the live session — including HTTP
 tools, Bash and autonomous workers.
 
-- **Scope / target gate.** Loopback is always allowed; every other target must
-  pass `--scope` / `--allow-egress` (domain, `*.domain`, IP/CIDR or URL).
+- **Scope / target gate.** Loopback is implicitly allowed unless a host-level
+  deny rule matches; every other target must pass `--scope` / `--allow-egress`
+  (domain, `*.domain`, IP/CIDR, URL, host:port, URL path prefix, and `!` deny
+  rules; deny wins). Path rules do not authorize raw TLS `CONNECT` tunnels; see
+  `docs/scope.md`.
   `HttpRequest`, `WebFetch`, `curl`/`wget`/`git clone` URLs and the local egress
   proxy all enforce it. `--offline` denies all target network access.
 - **Command / argv / third-party policy.** Bash is parsed before execution:
@@ -390,15 +408,20 @@ tools, Bash and autonomous workers.
   to the approval ask (Ask tab for workers, approval prompt for chat). A category
   that is **OFF hard-denies** the command without asking. Downloaded code piped
   into a shell stays blocked.
-- **PoC-only target payload guard.** Every `HttpRequest` body/query/header,
+- **PoC-only target payload guard (configurable).** `--poc-guard
+  enforce|ask|off` selects the policy. Every `HttpRequest` body/query/header,
   `curl`/`wget` data argument/file and interpreter or shell script that the
   harness is about to execute is scanned (including URL-encoded and base64
-  forms). RCE proofs are limited to harmless markers (`id`, `whoami`,
+  forms). The guard is scope-aware: a private/loopback SSRF destination that is
+  explicitly in scope, or a registered OAST callback endpoint, is allowed;
+  metadata, dangerous schemes and unregistered loopback targets stay blocked.
+  `ask` routes the exception to the operator; `off` disables the payload guard
+  for an authorized engagement. RCE proofs are limited to harmless markers (`id`, `whoami`,
   `hostname`, `uname`); reverse/bind shells, persistence, secret/data reads,
   credential dumping, exfiltration, lateral movement and privilege escalation
-  are blocked. SSRF payloads that target metadata, loopback, private/internal
-  services or local files are blocked before the request is sent. The same
-  rule is stated to the planner and every worker.
+  are blocked. SSRF payloads that target metadata, unregistered loopback,
+  out-of-scope private/internal services or local files are blocked before the
+  request is sent. The same rule is stated to the planner and every worker.
 - **Egress allowlist + noise.** All Bash HTTP(S) traffic goes through a local
   guard proxy with per-host pacing: `--noise off|quiet|balanced|aggressive`.
 - **Strict egress.** `--strict-egress` runs Bash inside an isolated network
@@ -424,6 +447,26 @@ tools, Bash and autonomous workers.
 # source-only audit with no target network
 ./artemisia --offline --dir ./target-source -p "audit the auth layer"
 ```
+
+## Greybox additions
+
+- **Roles and replay.** `ManageSession` creates named identities with headers,
+  variables and cookie jars; `HttpRequest role=...` uses them and can `extract`
+  tokens/CSRF values into variables; `ReplayAcross` replays one request (or a
+  saved `HttpRequest` exchange) per role and returns status/length/body-hash
+  differences. See `docs/roles.md`.
+- **OAST.** `OASTURL` generates unique callback URLs; `OASTEvents` polls and
+  stores blind SSRF/XSS/XXE/OOB injection callbacks as evidence. See
+  `docs/oast.md`.
+- **WebSocket/gRPC.** First-class `WebSocket` and `GRPC` tools (grpcurl is in
+  the container). See `docs/protocols.md`.
+- **Mobile lab.** `Mobile` maps exported components/deep links from an
+  `AndroidManifest.xml`/APK, routes device traffic through the guard proxy,
+  pushes a CA and generates a Frida pinning-bypass script. Device actions need
+  `--mobile-lab`. See `docs/mobile-lab.md`.
+- **Hybrid scanners.** `--scanners` enables nuclei/ffuf/sqlmap/semgrep/gitleaks
+  as candidate generators, with normalized/deduplicated results and SARIF/JSON
+  import. Candidates still need verification. See `docs/scanners.md`.
 
 ## Endpoint and input mapping
 
@@ -548,8 +591,15 @@ repeated dead-ends.
 
 ## Documentation
 
-- [`docs/rsi-lessons.md`](docs/rsi-lessons.md)
+- [`docs/README.md`](docs/README.md) — current vs legacy docs
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- [`docs/roles.md`](docs/roles.md)
+- [`docs/scope.md`](docs/scope.md)
+- [`docs/oast.md`](docs/oast.md)
+- [`docs/protocols.md`](docs/protocols.md)
+- [`docs/mobile-lab.md`](docs/mobile-lab.md)
+- [`docs/scanners.md`](docs/scanners.md)
+- [`docs/rsi-lessons.md`](docs/rsi-lessons.md)
 
 ## License
 

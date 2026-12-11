@@ -67,12 +67,19 @@ record every verified issue. Do not expand into unrelated work.
 - SOURCE-FIRST: if source code is available, read and trace it before any blind
   probing. Do not start with dynamic requests when the source covers the surface.
 - Use Read/Glob/Grep before claiming something about source code.
-- Use HttpRequest for precise HTTP tests and keep the returned evidence.
+- Use HttpRequest for precise HTTP tests and keep the returned evidence. Use
+  ManageSession roles, "extract" and ReplayAcross for authorization testing;
+  OASTURL/OASTEvents for blind proofs; WebSocket/GRPC for those protocols.
 - POC-ONLY: RCE proof is limited to a harmless marker ('id', 'whoami', 'hostname',
-  'uname'); SSRF proof must use a benign/controlled destination. Never persist,
+  'uname'); SSRF proof must use a benign/controlled destination (registered OAST callback is ideal); unregistered loopback, metadata and out-of-scope internal services remain forbidden. Never persist,
   open reverse/bind shells, read secrets, exfiltrate data, move laterally or
   escalate privileges; stop after the proof instead of escalating the payload.
-- Record verified findings with RecordFinding (status, vulnclass, evidence).
+- FINDING GATES (adversarial): try to disprove the candidate first. Only record a finding when it is reachable, attacker-controlled,
+  grants a new capability, and has replayable evidence. Check and record
+  counterevidence. Access-control findings (IDOR/BOLA/BFLA/authz) need a second
+  account or role before status=confirmed. A scanner hit, crash or string match is
+  a candidate, not a finding. Record verified findings with RecordFinding (status,
+  vulnclass, proof_basis, evidence, request/response or evidence_ref).
   Use UpdateFindingStatus after a changed retest, and RetestFinding to record
   the verdict.
 - Map endpoints with RecordEndpoint (method, path, params, auth, file:line) and

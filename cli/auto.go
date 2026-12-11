@@ -104,7 +104,14 @@ func (h *app) workerTools(intentID string, policy *guardrails.Policy) []tool.Cor
 		proxyURL = h.cfg.Proxy
 	}
 	tools = append(tools,
-		newHTTPRequestTool(filepath.Join(dir, "http"), policy, h.cfg.ProxyCA),
+		newHTTPRequestTool(filepath.Join(dir, "http"), policy, h.roles, h.cfg.ProxyCA),
+		newManageSessionTool(h.roles),
+		newReplayAcrossTool(filepath.Join(dir, "http"), policy, h.roles, h.cfg.ProxyCA),
+		newWebSocketTool(filepath.Join(dir, "websocket"), policy, h.roles, h.cfg.ProxyCA),
+		newGRPCTool(filepath.Join(dir, "grpc"), policy, h.roles, h.cfg.ProxyCA),
+		newOASTURLTool(h.oast),
+		newOASTEventsTool(h.oast),
+		newOASTClearTool(h.oast),
 		newWorkerRecordFindingTool(h.findings, h.rsi, intentID),
 		newUpdateFindingStatusTool(h.findings, h.rsi),
 		newRetestFindingTool(h.findings, h.rsi),
@@ -117,6 +124,8 @@ func (h *app) workerTools(intentID string, policy *guardrails.Policy) []tool.Cor
 		newListInputsTool(h.surface),
 		tool.NewWebFetch(tool.WebFetchConfig{Proxy: proxyURL, CACert: h.cfg.ProxyCA}),
 	)
+	tools = append(tools, newScannerTools(h.cfg.Scanners, h.dir, policy)...)
+	tools = append(tools, newMobileTool(h.dir, policy, h.cfg.MobileLab))
 	tools = append(tools, h.mcpTools...)
 	if h.cfg.WebSearch && !h.cfg.Offline {
 		if ws, err := tool.NewWebSearch(tool.WebSearchConfig{Backend: h.cfg.WebSearchBackend}); err == nil {
@@ -153,6 +162,10 @@ func (h *app) workerPolicy(ask func(ctx context.Context, category, reason string
 			return h.policy.RawNetworkAllowed()
 		case "dangerous-exec":
 			return h.policy.InlineCodeAllowed()
+		case "poc":
+			// Non-interactive workers fail closed on PoC exceptions; the operator
+			// can run the test interactively (or use --poc-guard off explicitly).
+			return false
 		case "dangerous":
 			return h.policy.DangerousAllowed()
 		default:

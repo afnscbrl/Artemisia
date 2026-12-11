@@ -101,6 +101,8 @@ docker run --rm -it --read-only --cap-drop ALL \
 | Base | `debian:13-slim` runtime, `golang:1.26.11-bookworm` builder |
 | Base tools | `bash`, `curl`, `git`, `jq`, `openssl`, `dnsutils`, `file`, `python3`, `ripgrep`, `unzip`, `xz-utils`, `procps` |
 | Mobile | `apktool` 3.0.3 and `jadx` 1.5.7 (pinned), `adb`, `aapt`/`aapt2`, `zipalign`, OpenJDK 21, `frida` 17.31 + `frida-tools` 14.13 + `objection` 1.12 in a venv |
+| gRPC | `grpcurl` 1.9.3 (pinned), static build |
+| Scanners | opt-in only: `ffuf`/`sqlmap` via `EXTRA_PACKAGES`; install nuclei/gitleaks/semgrep in a derived image. Enable with `--scanners`. |
 | Browser | Debian Chromium 156, Node.js 20, `@playwright/cli` 0.1.25 (system Chromium, headless by default) |
 | Python | `python3` 3.13 with `pip` and `venv`; extra packages belong in a venv |
 | Skills | copied read-only to `/opt/artemisia/skills` |
@@ -136,7 +138,10 @@ them in a derived image (pinned versions, verified checksums) or into
   `env -u PLAYWRIGHT_MCP_EXECUTABLE_PATH playwright-cli install-browser chromium`
   (browsers land in `/data/home/.cache/ms-playwright`).
 - **Android USB devices are not reachable** from the container. Use static APK
-  analysis (`apktool`, `jadx`) or `adb connect host:port` for network ADB.
+  analysis (`apktool`, `jadx`) or `adb connect host:port` for network ADB. The
+  `Mobile` tool's device actions (`connect`, `proxy`, `ca-install`,
+  `pinning-apply`) require `--mobile-lab` and run adb/frida from the harness
+  process, outside the Bash sandbox; keep the device on an isolated lab network.
 - **iOS tooling** (`otool`, `xcrun`, codesign) is Apple-only and not included;
   analyze supplied IPAs with `unzip`/`strings`/rea, and use frida only against
   an authorized device.
@@ -192,6 +197,19 @@ them in a derived image (pinned versions, verified checksums) or into
   explicitly in scope and the harness `--allow-raw-network` switch is enabled.
 - Pin base images by digest and rebuild regularly for the Debian/Go security
   updates.
+
+### Greybox, OAST and scanners in the container
+
+- **OAST** is off by default; `--oast local` binds `127.0.0.1:<random>`. A target in the same container
+  network can reach it only if you use a reachable address/public tunnel; set
+  `--oast-public-url https://oast.example.test` when the target is remote and
+  the tunnel routes back to the listener. Disable with `--oast off`.
+- **Roles** live in `<session>/roles.json` (0600) under `/data`; back up or
+  delete `/data` per engagement. Request evidence files also contain the headers
+  that were sent; treat `/data` as sensitive.
+- **Scanners** are opt-in and need the binary on `PATH`. Build a derived image or
+  use `--scanners` only for tools you installed. `--mobile-lab` does not relax
+  the Bash guardrails; it only enables the Mobile tool's device actions.
 
 ### Caveats
 

@@ -77,7 +77,7 @@ func TestReadOnlyReportsStayOutOfTarget(t *testing.T) {
 	prov := &fakeProvider{turns: [][]llm.StreamEvent{
 		{
 			{Type: llm.SEToolUseStart, ToolID: "f-1", ToolName: "RecordFinding"},
-			{Type: llm.SEToolInputJSON, Text: `{"title":"readonly","severity":"low","description":"x","file":"a.go","line":1}`},
+			{Type: llm.SEToolInputJSON, Text: `{"title":"readonly","severity":"low","description":"x","file":"a.go","line":1,"evidence":"static trace a.go:1","proof_basis":"static","impact":"none beyond the traced path"}`},
 			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
 			{Type: llm.SEMessageStop},
 		},
@@ -134,7 +134,7 @@ func TestHTTPRequestRedirectWithoutFollow(t *testing.T) {
 		http.Redirect(w, r, "http://example.com/outside", http.StatusFound)
 	}))
 	defer srv.Close()
-	tl := newHTTPRequestTool(filepath.Join(base, "http"), p, "")
+	tl := newHTTPRequestTool(filepath.Join(base, "http"), p, nil, "")
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL, "follow_redirects": false})
 	res, callErr := tl.Call(context.Background(), raw, nil)
 	if callErr != nil || res.IsError {
@@ -338,7 +338,7 @@ func TestHTTPRequestBlocksIntrusivePayload(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
-	tl := newHTTPRequestTool(filepath.Join(base, "http"), p, "")
+	tl := newHTTPRequestTool(filepath.Join(base, "http"), p, nil, "")
 	raw, _ := json.Marshal(map[string]any{
 		"url":  srv.URL,
 		"body": `{"next":"http://169.254.169.254/latest/meta-data/"}`,

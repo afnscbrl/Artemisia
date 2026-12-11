@@ -69,7 +69,7 @@ Flags:
 	workers := fs.Int("workers", 0, "autonomous loop: concurrent workers")
 	workerTurns := fs.Int("worker-turns", 0, "autonomous loop: max turns per worker")
 	var scopeList, egressList, pathList stringList
-	fs.Var(&scopeList, "scope", "authorized target scope (repeatable; domain, *.domain, IP/CIDR or URL)")
+	fs.Var(&scopeList, "scope", "authorized target scope (repeatable; host, *.host, IP/CIDR, URL, URL:port/path prefix, or !exclusion)")
 	fs.Var(&egressList, "allow-egress", "egress allowlist entry (repeatable; same forms as --scope)")
 	fs.Var(&pathList, "allow-path", "extra writable/readable path root (repeatable)")
 	allowSecrets := fs.Bool("allow-secrets", false, "allow reading secret files outside the target tree (.env, keys, cloud credentials)")
@@ -81,6 +81,12 @@ Flags:
 	allowAllEgress := fs.Bool("allow-all-egress", false, "allow any target host (dangerous; prefer --scope)")
 	offline := fs.Bool("offline", false, "disable target network access entirely")
 	strictEgress := fs.Bool("strict-egress", false, "confine Bash to an isolated network namespace (requires bubblewrap; use HttpRequest for target traffic)")
+	pocGuard := fs.String("poc-guard", "", "target-payload policy: enforce (default) | ask | off")
+	oastFlag := fs.String("oast", "", "out-of-band callback receiver: local (default) | off")
+	oastURL := fs.String("oast-url", "", "public base URL for OAST callbacks (tunnel/reverse proxy to the local listener)")
+	oastListen := fs.String("oast-listen", "", "OAST listener address (default 127.0.0.1:0)")
+	scannersFlag := fs.String("scanners", "", "opt-in deterministic scanners (comma-separated: nuclei,ffuf,sqlmap,semgrep,gitleaks)")
+	mobileLab := fs.Bool("mobile-lab", false, "enable device-mutating mobile lab actions (adb connect/proxy/CA/Frida); laboratory device only")
 	noise := fs.String("noise", "", "target request pacing: off|quiet|balanced|aggressive")
 	sandbox := fs.String("sandbox", "", "process sandbox: auto|on|off (bubblewrap when available)")
 	tuiFlag := fs.Bool("tui", false, "full-screen tabbed UI (default on an interactive terminal)")
@@ -217,6 +223,24 @@ Flags:
 	}
 	if set["strict-egress"] {
 		cfg.StrictEgress = *strictEgress
+	}
+	if set["poc-guard"] {
+		cfg.PocGuard = *pocGuard
+	}
+	if set["oast"] {
+		cfg.OAST = *oastFlag
+	}
+	if set["oast-url"] {
+		cfg.OASTURL = *oastURL
+	}
+	if set["oast-listen"] {
+		cfg.OASTListen = *oastListen
+	}
+	if set["scanners"] {
+		cfg.Scanners = splitList(*scannersFlag)
+	}
+	if set["mobile-lab"] {
+		cfg.MobileLab = *mobileLab
 	}
 	if set["noise"] {
 		cfg.Noise = *noise

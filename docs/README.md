@@ -3,6 +3,12 @@
 ## Current (describes this tree)
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — code-level map of the database-free harness.
+- [`roles.md`](roles.md) — authenticated roles, cookie jars, token extraction and replay.
+- [`scope.md`](scope.md) — scope syntax, path/port rules and deny/exclude rules.
+- [`oast.md`](oast.md) — out-of-band callback receiver.
+- [`protocols.md`](protocols.md) — HTTP/2, WebSocket and gRPC.
+- [`mobile-lab.md`](mobile-lab.md) — manifest mapping, device lab, proxy/CA and pinning.
+- [`scanners.md`](scanners.md) — opt-in deterministic scanners and candidate import.
 - [`rsi-lessons.md`](rsi-lessons.md) — evidence-gated lesson memory.
 - [`container.md`](container.md) — hardened container image, usage and threat model.
 
@@ -11,8 +17,8 @@
 The repository once shipped a PostgreSQL-backed web platform with an HTTP/S
 server, a Next.js frontend, a MITM capture proxy, Docker images and CI. Those
 components are **not** part of this harness. The documents below describe that
-removed product; they are kept for history and do **not** apply to the current
-binary.
+removed product; they are kept for history and carry a LEGACY banner. They do
+**not** apply to the current binary.
 
 - `OPS.md`
 - `local-systemd-deployment.md`
