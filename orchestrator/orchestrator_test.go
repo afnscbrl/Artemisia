@@ -142,7 +142,6 @@ type fakeMemory struct {
 	findings      int
 	adoptCalls    int
 	adoptOnCall   int
-	adopted       []rsi.Lesson
 }
 
 func (m *fakeMemory) LessonsFor(query string) string {

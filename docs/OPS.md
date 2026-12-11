@@ -52,21 +52,10 @@ and are edited in **System → LLM / Settings / Notify**, not in `config.json`.
 
 ## 3. Backup and restore
 
-```bash
-scripts/backup.sh                       # database dump only, 14 rotations
-scripts/backup.sh --with-data --keep 30 # also archive the data/ bind mount
-```
-
-The dump runs inside the `postgres` compose service, so no host `psql` is needed. Restore:
-
-```bash
-gunzip -c backups/artemisia-db-<ts>.sql.gz | docker compose exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-```
-
-Back up the key directory as well: without it, JWTs cannot be verified and sealed
-secrets cannot be decrypted. Keep it outside the database backup but under the same
-access controls.
+The legacy `scripts/backup.sh` and the PostgreSQL dump/restore workflow were removed
+with the server product. The current harness has no database: back up the session
+artifacts (`~/.artemisia/sessions`, the findings directory and the RSI store) with
+your normal file backup tooling.
 
 ## 4. Key rotation
 
@@ -86,12 +75,6 @@ Plan a short maintenance window for either rotation.
 - `GET /api/health` — liveness, build version and provider health.
 - `GET /api/logs`, `GET /api/logs/stream` — live backend log sink; the UI shows it under
   **System → Logs**. The startup snapshot line is here too.
-- `scripts/verify.sh` — reproduces the CI checks locally (gofmt, build, vet, tests,
-  web type-check and unit tests, shellcheck, python checks). `--full` adds `-race` and
-  the web static build; `--go-only` / `--web-only` narrow the run.
-- `./scripts/backup.sh --help` — backup options.
-
-When Postgres is not configured, database-dependent tests skip themselves; that is
-expected. Set `ARTEMISIA_PG_DSN` to run them. CI uses `go test -p 1 ./...` because test
-packages share a Postgres service and use suffixed per-package databases
-(`SuffixTestDatabase`).
+- `scripts/verify.sh` — local checks: gofmt, build, vet, tests, shellcheck (when
+  installed) and the posture probe. `--full` adds `-race`; `--security` adds
+  `govulncheck`; `--keep-going` reports every failure.

@@ -1,9 +1,12 @@
 # Installation video script
 
+> **Legacy:** this script describes the removed PostgreSQL web product. The current
+> harness setup is documented in [container.md](container.md); the commands below are
+> historical.
+
 Audience: a first-time self-hoster who has Docker but has never seen Artemisia.
 Length: 75 to 90 seconds. Format: 16:9, 1080p, terminal and browser, captions, optional calm
-voiceover. The commands must match [INSTALL.md](../INSTALL.md); if the guide changes, update this
-script in the same pull request.
+voiceover. The commands are historical; the current guide is [container.md](container.md).
 
 ## Before recording
 
@@ -26,7 +29,7 @@ script in the same pull request.
 | 1:05 to 1:20 | Terminal: log grep, then browser at localhost:8787 | `docker compose logs artemisia \| grep "Setup token"` | The logs print a one-time setup token. Open localhost port 8787 and paste it. |
 | 1:20 to 1:28 | Browser setup screen, fake token, password form | One-time setup, then choose your console password | Choose the console password and you are in. |
 | 1:28 to 1:38 | Three troubleshooting cards | Cannot open: check `docker compose port artemisia 8787`. Docker Desktop: add the desktop overlay. Version says `dev`: run `./update.sh`. | If localhost does not answer, check the port mapping. On Docker Desktop use the overlay file. |
-| 1:38 to 1:45 | End card | INSTALL.md, Discord | The full guide and troubleshooting are in INSTALL.md. Questions go to Discord. |
+| 1:38 to 1:45 | End card | docs/container.md | The current harness guide is docs/container.md. |
 
 ## Commands to record
 

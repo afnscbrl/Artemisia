@@ -529,10 +529,10 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.setTab((m.active - 1 + tabCount) % tabCount)
 		return m, nil
 	case "pgup":
-		m.viewport.LineUp(maxInt(1, m.viewport.Height/2))
+		m.viewport.ScrollUp(maxInt(1, m.viewport.Height/2))
 		return m, nil
 	case "pgdown":
-		m.viewport.LineDown(maxInt(1, m.viewport.Height/2))
+		m.viewport.ScrollDown(maxInt(1, m.viewport.Height/2))
 		return m, nil
 	}
 
@@ -813,9 +813,9 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.shutdown()
 			return m, tea.Quit
 		case "up", "k":
-			m.viewport.LineUp(1)
+			m.viewport.ScrollUp(1)
 		case "down", "j":
-			m.viewport.LineDown(1)
+			m.viewport.ScrollDown(1)
 		case "left":
 			m.setTab((m.active - 1 + tabCount) % tabCount)
 		case "right":

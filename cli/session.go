@@ -250,12 +250,6 @@ func normalizedWorkers(n int) int {
 	return n
 }
 
-// skipSkills are server/web-platform or network-recon oriented procedures that
-// are not part of the default web/mobile AppSec harness.
-var skipSkills = map[string]bool{
-	"bbot-recon": true,
-}
-
 func newHarness(cfg Config, sessionID, resumeID string, cb callbacks) (*app, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return nil, errors.New("no model configured: pass --model or set ARTEMISIA_LLM_MODEL / ARTEMISIA_MODEL (and a provider key such as ANTHROPIC_API_KEY or OPENAI_API_KEY)")
@@ -478,17 +472,11 @@ func loadSkills(dir string) *skill.Registry {
 	if err != nil {
 		return nil
 	}
-	kept := make([]skill.Skill, 0, len(reg.List()))
-	for _, s := range reg.List() {
-		if skipSkills[s.Name] {
-			continue
-		}
-		kept = append(kept, s)
-	}
-	if len(kept) == 0 {
+	list := reg.List()
+	if len(list) == 0 {
 		return nil
 	}
-	return skill.NewRegistry(kept...)
+	return skill.NewRegistry(list...)
 }
 
 func isReadOnlyPermission(name string) bool {

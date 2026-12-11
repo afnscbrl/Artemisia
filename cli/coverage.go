@@ -58,10 +58,6 @@ type coverageStore struct {
 	truncated  bool
 }
 
-func newCoverageStore(workDir string) *coverageStore {
-	return newCoverageStoreWithStore(workDir, "")
-}
-
 func newCoverageStoreWithStore(workDir, storePath string) *coverageStore {
 	if strings.TrimSpace(workDir) == "" {
 		workDir = mustCwd()

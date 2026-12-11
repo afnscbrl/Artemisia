@@ -30,7 +30,7 @@ func TestCoverageStoreTotalFoldersAndFiles(t *testing.T) {
 	writeCoverageFile(t, filepath.Join(dir, "node_modules", "ignored.js"), 10)
 	writeCoverageFile(t, filepath.Join(dir, "docs", "readme.md"), 10)
 
-	c := newCoverageStore(dir)
+	c := newCoverageStoreWithStore(dir, "")
 	snap := c.Snapshot()
 	if !snap.Indexed || snap.TotalLines != 30 || len(snap.Files) != 2 {
 		t.Fatalf("initial snapshot = %+v", snap)
@@ -73,7 +73,7 @@ func TestCoverageStoreTotalFoldersAndFiles(t *testing.T) {
 func TestCoverageReadToolRecordsRanges(t *testing.T) {
 	dir := t.TempDir()
 	writeCoverageFile(t, filepath.Join(dir, "a.go"), 10)
-	c := newCoverageStore(dir)
+	c := newCoverageStoreWithStore(dir, "")
 	read := wrapCoverageRead(tool.NewRead(), c)
 	raw, _ := json.Marshal(map[string]any{"file_path": "a.go", "offset": 1, "limit": 4})
 	res, err := read.Call(context.Background(), raw, &tool.ToolContext{WorkingDir: dir})
@@ -106,7 +106,7 @@ func TestCoverageSnapshotTestedLocations(t *testing.T) {
 	dir := t.TempDir()
 	writeCoverageFile(t, filepath.Join(dir, "a.go"), 10)
 	writeCoverageFile(t, filepath.Join(dir, "sub", "b.go"), 20)
-	c := newCoverageStore(dir)
+	c := newCoverageStoreWithStore(dir, "")
 	c.RecordRead("a.go", 1, 10)
 
 	snap := c.SnapshotWithTested([]coverageLocation{
@@ -160,7 +160,7 @@ func TestAppCoverageReport(t *testing.T) {
 	defer h.Close()
 	path := filepath.Join(h.cfg.WorkingDir, "a.go")
 	writeCoverageFile(t, path, 10)
-	h.coverage = newCoverageStore(h.cfg.WorkingDir)
+	h.coverage = newCoverageStoreWithStore(h.cfg.WorkingDir, "")
 
 	rep := h.coverageReport(10)
 	if !rep.Indexed || rep.TotalFiles != 1 || rep.ReadFiles != 0 || rep.TestedFiles != 0 {

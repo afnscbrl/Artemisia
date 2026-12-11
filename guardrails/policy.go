@@ -1980,16 +1980,16 @@ func shellReadsStdin(name string, args []string) bool {
 		}
 		positional = append(positional, a)
 	}
-	for _, a := range positional {
-		if a == "-" {
-			return true
-		}
-		return false
+	if len(positional) == 0 {
+		return true
 	}
-	return true
+	return positional[0] == "-"
 }
 
 func isInstall(name string, args []string) bool {
+	if !installNames[name] {
+		return false
+	}
 	first := ""
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -2013,6 +2013,14 @@ func isInstall(name string, args []string) bool {
 		return true
 	case "cargo":
 		return first == "install"
+	case "rustup":
+		// Toolchain/component/target management downloads and installs code;
+		// read-only or already-installed-tool invocations do not.
+		switch first {
+		case "show", "which", "doc", "man", "completions", "run", "help":
+			return false
+		}
+		return true
 	case "gem":
 		return first == "install"
 	case "composer":

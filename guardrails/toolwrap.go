@@ -103,7 +103,7 @@ func (g *pathGuard) Call(ctx context.Context, input json.RawMessage, tc *tool.To
 			return tool.Errorf("guardrail denied: " + d.Reason), nil
 		}
 	}
-	if g.Name() == "Glob" && g.write == false {
+	if g.Name() == "Glob" && !g.write {
 		if strings.Contains(in.Pattern, "..") || strings.HasPrefix(in.Pattern, "/") {
 			return tool.Errorf("guardrail denied: Glob pattern escapes the working directory"), nil
 		}

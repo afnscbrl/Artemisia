@@ -314,7 +314,7 @@ func TestTUICodeReadCoverageTab(t *testing.T) {
 	defer h.Close()
 	path := filepath.Join(h.cfg.WorkingDir, "a.go")
 	writeCoverageFile(t, path, 10)
-	h.coverage = newCoverageStore(h.cfg.WorkingDir)
+	h.coverage = newCoverageStoreWithStore(h.cfg.WorkingDir, "")
 	h.coverage.RecordRead(path, 1, 5)
 
 	// Tested locations come from findings, endpoint handlers and input flows.
