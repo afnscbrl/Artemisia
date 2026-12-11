@@ -2,6 +2,8 @@ github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/afnscbrl/Norma v0.0.0-20261209164738-8c624e3bbb68 h1:seOVgq/1n0kA3xZ5sFN/kE0MSeJr03pdQ9eqTuByp04=
 github.com/afnscbrl/Norma v0.0.0-20261209164738-8c624e3bbb68/go.mod h1:XH4odKMP6nuUduPBoSKQXRBqsC6bt6jSiMrzRSJ2zsc=
+github.com/afnscbrl/Norma v0.0.0-20261211155246-62059d6ad473 h1:nOgA8FksAzYK9t8ivXnVIvNgKSlYpGyRrVDr2/wh1QU=
+github.com/afnscbrl/Norma v0.0.0-20261211155246-62059d6ad473/go.mod h1:XH4odKMP6nuUduPBoSKQXRBqsC6bt6jSiMrzRSJ2zsc=
 github.com/atotto/clipboard v0.1.4 h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4=
 github.com/atotto/clipboard v0.1.4/go.mod h1:ZY9tmq7sm5xIbd9bOK4onWV4S6X0u6GY7Vn0Yu86PYI=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=

@@ -87,6 +87,7 @@ Flags:
 	oastListen := fs.String("oast-listen", "", "OAST listener address (default 127.0.0.1:0)")
 	scannersFlag := fs.String("scanners", "", "opt-in deterministic scanners (comma-separated: nuclei,ffuf,sqlmap,semgrep,gitleaks)")
 	mobileLab := fs.Bool("mobile-lab", false, "enable device-mutating mobile lab actions (adb connect/proxy/CA/Frida); laboratory device only")
+	untrustedFraming := fs.String("untrusted-framing", "", "frame target-facing tool output as untrusted data: network (default) | all | off")
 	noise := fs.String("noise", "", "target request pacing: off|quiet|balanced|aggressive")
 	sandbox := fs.String("sandbox", "", "process sandbox: auto|on|off (bubblewrap when available)")
 	tuiFlag := fs.Bool("tui", false, "full-screen tabbed UI (default on an interactive terminal)")
@@ -241,6 +242,9 @@ Flags:
 	}
 	if set["mobile-lab"] {
 		cfg.MobileLab = *mobileLab
+	}
+	if set["untrusted-framing"] {
+		cfg.UntrustedFraming = *untrustedFraming
 	}
 	if set["noise"] {
 		cfg.Noise = *noise

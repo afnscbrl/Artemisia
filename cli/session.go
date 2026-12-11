@@ -452,6 +452,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		ToolOutputDir:              filepath.Join(sessionDir, "tool-output"),
 		MaxToolOutputChars:         60000,
 		UntrustedOutputBoundary:    false,
+		UntrustedOutputTools:       untrustedToolsFor(cfg.UntrustedFraming),
 		WebFetchDisableDirectRetry: true,
 		// Background tools (Monitor/TaskOutput/...) execute shell commands
 		// outside the guardrail wrapper, so the harness never enables them.
@@ -518,6 +519,23 @@ func loadSkills(dir string) *skill.Registry {
 		return nil
 	}
 	return skill.NewRegistry(list...)
+}
+
+// untrustedToolsFor maps --untrusted-framing to Norma's per-tool trust list.
+// "network" frames tools whose output comes from the target (or from fetched
+// content); "all" frames every tool result; off leaves output raw.
+func untrustedToolsFor(mode string) []string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "all", "on", "true", "1":
+		return []string{"*"}
+	case "off", "none", "false", "0":
+		return nil
+	default:
+		return []string{
+			"HttpRequest", "WebFetch", "web_search", "Bash", "WebSocket", "GRPC",
+			"OASTEvents", "mcp__*",
+		}
+	}
 }
 
 func isReadOnlyPermission(name string) bool {

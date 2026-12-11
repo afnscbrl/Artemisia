@@ -228,12 +228,12 @@ Modes: `auto|inject|shadow|off`; shadow never injects and disables search.
 | Scanners | Optional external binaries enabled by `--scanners`; network targets pass the same scope/payload checks. Scanners and their templates are trusted local tooling. |
 | MCP / browser | MCP servers run as trusted host processes and browser traffic does not automatically use the guard proxy; configure browser proxy and MCP roots deliberately. |
 
-The norma untrusted-output framing is **disabled** in this harness
-(`UntrustedOutputBoundary: false`), so tool output is not nonce-framed before it
-reaches the model — treat fetched content as hostile. Norma also supports a
-per-tool list (`UntrustedOutputTools`) for framing only target-facing tools; wire
-it after bumping the Norma dependency. Enable strict egress and a disposable
-VM/container when assessing untrusted targets.
+Tool output from target-facing tools is nonce-framed by Norma's per-tool
+untrusted boundary (`UntrustedOutputTools`, default `--untrusted-framing
+network`). `HttpRequest`, `WebFetch`, `Bash`, `WebSocket`, `GRPC`, `OASTEvents`
+and MCP results are data-only blocks; `all` frames every tool and `off` disables
+framing. Treat fetched content as hostile even with framing, and enable strict
+egress plus a disposable VM/container when assessing untrusted targets.
 
 ## 9. Where to look next
 

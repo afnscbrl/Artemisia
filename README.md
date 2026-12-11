@@ -276,6 +276,7 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 | OAST receiver | `--oast` / `--oast-url` / `--oast-listen` | `ARTEMISIA_OAST*` |
 | Deterministic scanners | `--scanners` | `ARTEMISIA_SCANNERS` |
 | Mobile lab | `--mobile-lab` | `ARTEMISIA_MOBILE_LAB` |
+| Untrusted tool framing | `--untrusted-framing` | `ARTEMISIA_UNTRUSTED_FRAMING` |
 | Target proxy CA | `--proxy-ca` | `ARTEMISIA_PROXY_CA` |
 | Model proxy | `--llm-proxy` | `ARTEMISIA_LLM_PROXY` |
 | Sessions directory | `--sessions` | `ARTEMISIA_SESSIONS_DIR` |
@@ -424,6 +425,11 @@ tools, Bash and autonomous workers.
   request is sent. The same rule is stated to the planner and every worker.
 - **Egress allowlist + noise.** All Bash HTTP(S) traffic goes through a local
   guard proxy with per-host pacing: `--noise off|quiet|balanced|aggressive`.
+- **Untrusted tool output framing.** `--untrusted-framing network|all|off`
+  (default `network`) frames target-facing tool output (`HttpRequest`,
+  `WebFetch`, `Bash`, `WebSocket`, `GRPC`, `OASTEvents`, MCP) as nonce-tagged,
+  data-only blocks before it reaches the model. `all` frames every tool result;
+  `off` restores raw output for a trusted engagement.
 - **Strict egress.** `--strict-egress` runs Bash inside an isolated network
   namespace (bubblewrap `--unshare-net`) so subprocesses cannot open raw sockets
   and bypass `--scope`; drive target traffic through `HttpRequest`. Without

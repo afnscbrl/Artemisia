@@ -82,6 +82,7 @@ type Config struct {
 	OASTListen       string   `json:"oast_listen"`
 	Scanners         []string `json:"scanners"`
 	MobileLab        bool     `json:"mobile_lab"`
+	UntrustedFraming string   `json:"untrusted_framing"`
 	Noise            string   `json:"noise"`
 	Sandbox          string   `json:"sandbox"`
 }
@@ -103,16 +104,17 @@ func defaultConfig() Config {
 		RSIStore:         filepath.Join(home, ".artemisia", "lessons.jsonl"),
 		// 0 = size the run to the repository (auto). These are initial budgets:
 		// exhaustive runs keep extending them until every source file is reviewed.
-		AutoRounds:      0,
-		AutoIntents:     0, // 0 = no per-round intent limit; the planner decides each round
-		AutoMaxIntents:  0, // 0 = initial total intent budget sized from the repo
-		AutoWorkers:     2,
-		AutoWorkerTurns: 40,
-		PocGuard:        "enforce",
-		OAST:            "off",
-		OASTListen:      "127.0.0.1:0",
-		Noise:           "off",
-		Sandbox:         "auto",
+		AutoRounds:       0,
+		AutoIntents:      0, // 0 = no per-round intent limit; the planner decides each round
+		AutoMaxIntents:   0, // 0 = initial total intent budget sized from the repo
+		AutoWorkers:      2,
+		AutoWorkerTurns:  40,
+		PocGuard:         "enforce",
+		OAST:             "off",
+		OASTListen:       "127.0.0.1:0",
+		UntrustedFraming: "network",
+		Noise:            "off",
+		Sandbox:          "auto",
 	}
 }
 
@@ -322,6 +324,9 @@ func applyEnv(cfg *Config) {
 		cfg.Scanners = splitList(v)
 	}
 	cfg.MobileLab = envBool("ARTEMISIA_MOBILE_LAB", cfg.MobileLab)
+	if v := strings.TrimSpace(os.Getenv("ARTEMISIA_UNTRUSTED_FRAMING")); v != "" {
+		cfg.UntrustedFraming = v
+	}
 	cfg.StrictEgress = envBool("ARTEMISIA_STRICT_EGRESS", cfg.StrictEgress)
 	set(&cfg.Noise, "ARTEMISIA_NOISE_PROFILE")
 	set(&cfg.Sandbox, "ARTEMISIA_SANDBOX")
