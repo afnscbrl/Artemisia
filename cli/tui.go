@@ -223,6 +223,7 @@ const (
 	modalSkillAdd
 	modalInputFlow
 	modalFindingDetail
+	modalGraphDetail
 	modalConfirmAuto
 )
 
@@ -252,6 +253,7 @@ type modalState struct {
 
 	FindingDetail *Finding
 	CopyStatus    string
+	GraphBody     string
 	modalScroll   int
 
 	Question       tool.Question
@@ -285,9 +287,9 @@ type tuiModel struct {
 	orch          orchestrator.State
 	hasOrch       bool
 
-	// Graph tab expansion: long intent results and facts can be shown in full.
-	graphResultsExpanded bool
-	graphFactsExpanded   bool
+	// Graph tab: collapse the whole Goal tree and select one intent/fact to open.
+	graphGoalCollapsed bool
+	graphCursor        int
 
 	endpoints   []Endpoint
 	inputs      []Input
@@ -771,19 +773,23 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	if m.active == tabGraph {
+	if m.active == tabGraph && m.hasOrch {
 		switch key {
-		case "r":
-			m.graphResultsExpanded = !m.graphResultsExpanded
+		case "g":
+			m.graphGoalCollapsed = !m.graphGoalCollapsed
+			m.clampGraphCursor()
 			m.refreshViewport()
 			return m, nil
-		case "f":
-			m.graphFactsExpanded = !m.graphFactsExpanded
+		case "up", "k":
+			m.moveGraphCursor(-1)
 			m.refreshViewport()
 			return m, nil
-		case "e":
-			expand := !(m.graphResultsExpanded && m.graphFactsExpanded)
-			m.graphResultsExpanded, m.graphFactsExpanded = expand, expand
+		case "down", "j":
+			m.moveGraphCursor(1)
+			m.refreshViewport()
+			return m, nil
+		case "enter":
+			m.openGraphDetail()
 			m.refreshViewport()
 			return m, nil
 		}
@@ -999,6 +1005,24 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "esc", "enter", "q":
 			m.modal = nil
+		}
+	case modalGraphDetail:
+		switch key {
+		case "esc", "enter", "q":
+			m.modal = nil
+		case "up", "k":
+			if md.modalScroll > 0 {
+				md.modalScroll--
+			}
+		case "down", "j":
+			md.modalScroll++
+		case "pgup":
+			md.modalScroll -= maxInt(1, m.height/2)
+			if md.modalScroll < 0 {
+				md.modalScroll = 0
+			}
+		case "pgdown":
+			md.modalScroll += maxInt(1, m.height/2)
 		}
 	case modalFindingDetail:
 		switch key {

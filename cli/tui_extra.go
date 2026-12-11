@@ -351,8 +351,8 @@ func (m *tuiModel) resumeSession(id string) {
 	m.askCursor = 0
 	m.resolveCursor = 0
 	m.skillCursor = 0
-	m.graphResultsExpanded = false
-	m.graphFactsExpanded = false
+	m.graphGoalCollapsed = false
+	m.graphCursor = 0
 	m.modal = nil
 	m.usage = llm.Usage{}
 	m.status = "ready"

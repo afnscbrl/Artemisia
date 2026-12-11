@@ -187,7 +187,7 @@ func TestTUIShowsAgentsFromOrchestration(t *testing.T) {
 	}
 }
 
-func TestTUIGraphExpandsResultsAndFacts(t *testing.T) {
+func TestTUIGraphOpensSpecificIntentAndFact(t *testing.T) {
 	m, h := newTestTUI(t)
 	defer h.Close()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 200})
@@ -198,36 +198,58 @@ func TestTUIGraphExpandsResultsAndFacts(t *testing.T) {
 		Goal: "graph goal", Status: "running", Round: 1, MaxRounds: 2,
 		Intents: []orchestrator.Intent{{
 			ID: "i-1-1", Summary: "Check IDOR", Status: "done",
+			Rationale: "authorization hypothesis",
 			Result:    strings.Repeat("resultado ", 30) + resultMarker,
 			CreatedAt: time.Now(), UpdatedAt: time.Now(),
 		}},
 		Facts: []string{strings.Repeat("fato ", 30) + factMarker},
 	}
+	m.findings = []Finding{{ID: "f-1", IntentID: "i-1-1", Title: "nested finding title", Severity: "high"}}
 	m.setTab(tabGraph)
 	view := m.View()
-	if strings.Contains(view, resultMarker) || strings.Contains(view, factMarker) {
-		t.Fatalf("collapsed graph already expanded:\n%s", view)
+	if !strings.Contains(view, "GOAL") || !strings.Contains(view, "Check IDOR") {
+		t.Fatalf("graph missing goal/intent:\n%s", view)
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if strings.Contains(view, factMarker) || strings.Contains(view, resultMarker) || strings.Contains(view, "nested finding title") {
+		t.Fatalf("expanded goal should show intents/facts only, not each intent's content:\n%s", view)
+	}
+
+	// Enter opens the selected intent.
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.modal == nil || m.modal.Kind != modalGraphDetail {
+		t.Fatalf("intent detail modal not opened: %+v", m.modal)
+	}
+	if !strings.Contains(m.modal.Title, "i-1-1") || !strings.Contains(m.modal.GraphBody, resultMarker) || !strings.Contains(m.modal.GraphBody, "authorization hypothesis") {
+		t.Fatalf("intent detail incomplete: title=%q body=%q", m.modal.Title, m.modal.GraphBody)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.modal != nil {
+		t.Fatal("esc did not close intent detail")
+	}
+
+	// Down selects the fact; Enter opens its full text.
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.modal == nil || m.modal.Kind != modalGraphDetail || !strings.Contains(m.modal.GraphBody, factMarker) {
+		t.Fatalf("fact detail not opened: %+v", m.modal)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	// g collapses the Goal segment only; Facts remain visible and selectable.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	view = m.View()
-	if !m.graphResultsExpanded || !strings.Contains(view, resultMarker) {
-		t.Fatalf("results did not expand:\n%s", view)
+	if !m.graphGoalCollapsed || strings.Contains(view, "Check IDOR") || !strings.Contains(view, "Facts") || !strings.Contains(view, "[collapsed]") {
+		t.Fatalf("goal did not collapse while keeping Facts:\n%s", view)
 	}
-	if strings.Contains(view, factMarker) {
-		t.Fatalf("facts expanded with results:\n%s", view)
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.modal == nil || m.modal.Kind != modalGraphDetail || !strings.Contains(m.modal.GraphBody, factMarker) {
+		t.Fatalf("fact was not selectable while Goal collapsed: %+v", m.modal)
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	view = m.View()
-	if !m.graphFactsExpanded || !strings.Contains(view, factMarker) {
-		t.Fatalf("facts did not expand:\n%s", view)
-	}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	view = m.View()
-	if m.graphResultsExpanded || m.graphFactsExpanded {
-		t.Fatal("e did not collapse both sections")
-	}
-	if strings.Contains(view, resultMarker) || strings.Contains(view, factMarker) {
-		t.Fatalf("graph still expanded after e:\n%s", view)
+	if m.graphGoalCollapsed || !strings.Contains(view, "Check IDOR") || !strings.Contains(view, "Facts") || !strings.Contains(view, "[expanded]") {
+		t.Fatalf("goal did not expand:\n%s", view)
 	}
 }
 

@@ -226,63 +226,68 @@ func (m *tuiModel) renderGraph() string {
 	var b strings.Builder
 	b.WriteString(stHeading.Render("Coverage / Graph") + "\n")
 	b.WriteString(severityBar(m.findings) + "\n")
-	b.WriteString(stMuted.Render(fmt.Sprintf("results: %s · facts: %s  (r/f: toggle · e: both)",
-		expandedLabel(m.graphResultsExpanded), expandedLabel(m.graphFactsExpanded))) + "\n\n")
 	if m.hasOrch {
-		fmt.Fprintf(&b, "%s %s %s\n", stAccent.Render("GOAL"), m.orch.Goal, statusStyle(m.orch.Status).Render("["+m.orch.Status+"]"))
-		fmt.Fprintf(&b, "├─ %s round %d/%d\n", stMuted.Render("planner"), m.orch.Round, m.orch.MaxRounds)
-		for i, in := range m.orch.Intents {
-			branch := "├─"
-			if i == len(m.orch.Intents)-1 {
-				branch = "└─"
+		if m.graphGoalCollapsed {
+			hint := "g: expand intents"
+			if len(m.orch.Facts) > 0 {
+				hint = "↑/↓: select fact · enter: open · g: expand intents"
 			}
-			fmt.Fprintf(&b, "%s %s %s %s\n", branch, stMuted.Render(in.ID), statusStyle(in.Status).Render("["+in.Status+"]"), truncate(in.Summary, 70))
-			fs := m.findingsForIntent(in.ID)
-			for j, f := range fs {
-				fb := "│  ├─"
-				if j == len(fs)-1 {
-					fb = "│  └─"
+			b.WriteString(stMuted.Render(hint) + "\n\n")
+		} else {
+			b.WriteString(stMuted.Render("↑/↓: select · enter: open intent/fact · g: collapse intents") + "\n\n")
+		}
+		goalState := "expanded"
+		if m.graphGoalCollapsed {
+			goalState = "collapsed"
+		}
+		fmt.Fprintf(&b, "%s %s %s %s\n", stAccent.Render("GOAL"), m.orch.Goal,
+			statusStyle(m.orch.Status).Render("["+m.orch.Status+"]"), stMuted.Render("["+goalState+"]"))
+		rows := m.clampGraphCursor()
+		cursor := m.graphCursor
+		rowIndex := 0
+		if !m.graphGoalCollapsed {
+			for i, in := range m.orch.Intents {
+				branch := "├─"
+				if i == len(m.orch.Intents)-1 {
+					branch = "└─"
 				}
-				fmt.Fprintf(&b, "%s %s %s\n", fb, sevStyle(f.Severity).Render("["+strings.ToUpper(f.Severity)+"]"), truncate(f.Title, 60))
-			}
-			if in.Result != "" {
-				if m.graphResultsExpanded {
-					width := maxInt(20, m.viewport.Width-8)
-					for j, line := range strings.Split(wrapText(in.Result, width), "\n") {
-						prefix := "│    "
-						if j == 0 {
-							prefix = "│  ↳ "
-						}
-						b.WriteString(stMuted.Render(prefix+line) + "\n")
-					}
+				selected := rowIndex == cursor
+				marker := "  "
+				if selected {
+					marker = stAccent.Render("› ")
+				}
+				line := fmt.Sprintf("%s %s %s %s", branch, stMuted.Render(in.ID), statusStyle(in.Status).Render("["+in.Status+"]"), truncate(in.Summary, 70))
+				if len(in.FindingIDs) > 0 {
+					line += " " + stMuted.Render(fmt.Sprintf("(%d finding(s))", len(in.FindingIDs)))
+				}
+				if selected {
+					b.WriteString(marker + stAccent.Render(line) + "\n")
 				} else {
-					b.WriteString(stMuted.Render("│  ↳ "+truncate(in.Result, 120)) + "\n")
+					b.WriteString(marker + line + "\n")
 				}
+				rowIndex++
 			}
 		}
-		orphans := m.findingsWithoutIntent()
-		if len(orphans) > 0 {
-			fmt.Fprintf(&b, "└─ %s\n", stMuted.Render("findings"))
-			for _, f := range orphans {
-				fmt.Fprintf(&b, "   ├─ %s %s\n", sevStyle(f.Severity).Render("["+strings.ToUpper(f.Severity)+"]"), truncate(f.Title, 60))
-			}
-		}
+		// Facts are a separate segment: collapsing the Goal does not hide them.
 		if len(m.orch.Facts) > 0 {
 			b.WriteString("\n" + stHeading.Render("Facts") + "\n")
-			for _, f := range m.orch.Facts {
-				if m.graphFactsExpanded {
-					width := maxInt(20, m.viewport.Width-8)
-					for j, line := range strings.Split(wrapText(f, width), "\n") {
-						prefix := "    "
-						if j == 0 {
-							prefix = "  · "
-						}
-						b.WriteString(prefix + line + "\n")
-					}
-				} else {
-					b.WriteString("  · " + truncate(f, 120) + "\n")
+			for _, fact := range m.orch.Facts {
+				selected := rowIndex == cursor
+				marker := "  "
+				if selected {
+					marker = stAccent.Render("› ")
 				}
+				line := "  · " + truncate(fact, 120)
+				if selected {
+					b.WriteString(marker + stAccent.Render(line) + "\n")
+				} else {
+					b.WriteString(marker + line + "\n")
+				}
+				rowIndex++
 			}
+		}
+		if !m.graphGoalCollapsed && len(rows) == 0 {
+			b.WriteString("└─ " + stMuted.Render("no intents or facts yet") + "\n")
 		}
 		return b.String()
 	}
@@ -310,13 +315,6 @@ func (m *tuiModel) renderGraph() string {
 		}
 	}
 	return b.String()
-}
-
-func expandedLabel(v bool) string {
-	if v {
-		return "expanded"
-	}
-	return "collapsed"
 }
 
 func (m *tuiModel) findingsList() []Finding {
@@ -578,6 +576,9 @@ func (m *tuiModel) renderModal() string {
 	case modalInputFlow:
 		b.WriteString(m.renderInputFlow(md.InputDetail))
 		b.WriteString("\n\n" + stMuted.Render("esc/enter: close"))
+	case modalGraphDetail:
+		b.WriteString(m.renderGraphDetail(md, width))
+		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · esc/enter: close"))
 	case modalFindingDetail:
 		b.WriteString(m.renderFindingDetail(md.FindingDetail, md.modalScroll, width))
 		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · c: copy full finding · esc/enter: close"))
@@ -685,26 +686,6 @@ func findingDetailLines(f Finding, width int) []string {
 		lines = append(lines, strings.Split(wrapText(line, width), "\n")...)
 	}
 	return lines
-}
-
-func (m *tuiModel) findingsForIntent(intentID string) []Finding {
-	var out []Finding
-	for _, f := range m.findings {
-		if f.IntentID == intentID {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-func (m *tuiModel) findingsWithoutIntent() []Finding {
-	var out []Finding
-	for _, f := range m.findings {
-		if f.IntentID == "" {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 func severityBar(findings []Finding) string {

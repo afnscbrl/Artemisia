@@ -137,7 +137,7 @@ The same agent loop is observed through tabs:
 | **Agents** | planner + worker rows: status, current tool, findings, result; `−`/`+` changes the live worker limit under Goal |
 | **Ask** | pending worker approval requests in autonomous mode; select one and press `y`/`Enter` to allow or `n`/`d` to deny. The worker stays blocked until you answer — no timeout |
 | **Resolve** | blocked/failed intents; select one and press `Enter`/`r` to retry (re-dispatch next round) or `a` to accept as done |
-| **Graph** | goal → intents → findings/facts tree with a severity bar; `r`/`f` expand results/facts, `e` toggles both |
+| **Graph** | separate Goal and Facts segments; `g` collapses/expands only the Goal intents (Facts stay visible), `↑/↓` selects, `Enter` opens the specific intent/fact |
 | **Endpoints** | every mapped endpoint: method, asset, path, auth, params and source location |
 | **Inputs** | direct and indirect inputs; select one and press `Enter` to open its source-to-sink flow |
 | **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup, `c` copies the full finding (all fields, not just the visible viewport) |
