@@ -395,6 +395,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		newSearchLessonsTool(rt),
 		newRecordEndpointTool(surface),
 		newRecordInputTool(surface),
+		newUpdateInputStatusTool(surface),
 		newListEndpointsTool(surface),
 		newListInputsTool(surface),
 		tool.NewWebFetch(tool.WebFetchConfig{Proxy: policy.ProxyURL, CACert: cfg.ProxyCA}),

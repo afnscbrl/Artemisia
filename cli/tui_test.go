@@ -340,3 +340,20 @@ func TestTUICodeReadCoverageTab(t *testing.T) {
 		}
 	}
 }
+
+func TestTUIAutoInputCommandShowsInputFocusModal(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	m.autoApprove = false
+	m.app.cfg.Permission = "default"
+	m.command("/auto-input")
+	if m.modal == nil {
+		t.Fatal("expected the auto-approval confirmation modal")
+	}
+	if !m.modal.InputFocus {
+		t.Fatalf("modal did not preserve input-focused mode: %+v", m.modal)
+	}
+	if !strings.Contains(strings.ToLower(m.modal.Goal), "input") {
+		t.Fatalf("default input-focused goal missing: %q", m.modal.Goal)
+	}
+}

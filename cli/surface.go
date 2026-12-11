@@ -60,6 +60,7 @@ type Input struct {
 	SinkLine    int        `json:"sink_line,omitempty"`
 	Description string     `json:"description,omitempty"`
 	Notes       string     `json:"notes,omitempty"`
+	Status      string     `json:"status,omitempty"`
 	Flow        []FlowStep `json:"flow,omitempty"`
 }
 
@@ -209,6 +210,12 @@ func (s *surfaceStore) addInput(in Input) (Input, error) {
 				strings.EqualFold(prev.File, in.File) && prev.Line == in.Line {
 				in.ID = prev.ID
 				in.CreatedAt = prev.CreatedAt
+				if strings.TrimSpace(in.Status) == "" {
+					in.Status = prev.Status
+				}
+				if strings.TrimSpace(in.Notes) == "" {
+					in.Notes = prev.Notes
+				}
 				break
 			}
 		}
@@ -216,11 +223,34 @@ func (s *surfaceStore) addInput(in Input) (Input, error) {
 	if in.CreatedAt == "" {
 		in.CreatedAt = now
 	}
+	if strings.TrimSpace(in.Status) == "" {
+		if len(in.Flow) > 0 || strings.TrimSpace(in.Sink) != "" || strings.TrimSpace(in.SinkFile) != "" {
+			in.Status = "flow_traced"
+		} else {
+			in.Status = "mapped"
+		}
+	}
 	in.UpdatedAt = now
 	if err := s.appendJSONL(s.inputPath, in); err != nil {
 		return Input{}, err
 	}
 	return in, nil
+}
+
+// inputFlowTraced reports whether the input has a recorded source-to-sink
+// trace (flow steps or at least a sink location).
+func inputFlowTraced(in Input) bool {
+	return len(in.Flow) > 0 || strings.TrimSpace(in.Sink) != "" || strings.TrimSpace(in.SinkFile) != ""
+}
+
+// inputTriaged reports whether the input has a final disposition for the
+// input-focused run gate.
+func inputTriaged(in Input) bool {
+	switch strings.ToLower(strings.TrimSpace(in.Status)) {
+	case "safe", "not_attackable", "vulnerable":
+		return true
+	}
+	return false
 }
 
 func samePath(a, b string) bool {
@@ -293,6 +323,7 @@ func newRecordInputTool(store *surfaceStore) tool.CoreTool {
 				"sink_line":   map[string]any{"type": "integer"},
 				"description": map[string]any{"type": "string"},
 				"notes":       map[string]any{"type": "string"},
+				"status":      map[string]any{"type": "string", "description": "Disposition: mapped|flow_traced|testing|safe|not_attackable|vulnerable|blocked."},
 				"flow": map[string]any{
 					"type":        "array",
 					"description": "Ordered source-to-sink hops.",
@@ -333,11 +364,83 @@ func newRecordInputTool(store *surfaceStore) tool.CoreTool {
 			if rec.Line <= 0 {
 				return tool.Errorf("line is required: the 1-based source line where the input enters"), nil
 			}
+			rec.Status = strings.ToLower(strings.TrimSpace(rec.Status))
+			if rec.Status != "" {
+				switch rec.Status {
+				case "mapped", "flow_traced", "testing", "safe", "not_attackable", "vulnerable", "blocked":
+				default:
+					return tool.Errorf("status must be mapped|flow_traced|testing|safe|not_attackable|vulnerable|blocked"), nil
+				}
+			}
 			stored, err := store.addInput(rec)
 			if err != nil {
 				return tool.Errorf("record input: " + err.Error()), nil
 			}
-			return tool.Text(fmt.Sprintf("Mapped %s input %q (id=%s, %d flow step(s)).", stored.Direction, stored.Name, stored.ID, len(stored.Flow))), nil
+			return tool.Text(fmt.Sprintf("Mapped %s input %q (id=%s, status=%s, %d flow step(s)).", stored.Direction, stored.Name, stored.ID, stored.Status, len(stored.Flow))), nil
+		},
+	})
+}
+
+func newUpdateInputStatusTool(store *surfaceStore) tool.CoreTool {
+	return tool.Build(tool.Spec{
+		Name:        "UpdateInputStatus",
+		Description: "Sets the disposition of a mapped input after its source-to-sink flow was traced and tested. Use safe/not_attackable with a reason, or vulnerable after recording the finding. This drives the input-focused coverage gate.",
+		Prompt:      "Provide id (i-...), status (mapped|flow_traced|testing|safe|not_attackable|vulnerable|blocked) and notes. safe and not_attackable require a reason in notes. Vulnerable findings must still pass the RecordFinding gates.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":     map[string]any{"type": "string"},
+				"status": map[string]any{"type": "string", "enum": []any{"mapped", "flow_traced", "testing", "safe", "not_attackable", "vulnerable", "blocked"}},
+				"notes":  map[string]any{"type": "string"},
+			},
+			"required": []any{"id", "status"},
+		},
+		ReadOnly:   func(json.RawMessage) bool { return true },
+		Concurrent: func(json.RawMessage) bool { return true },
+		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
+			return permission.Allowed()
+		},
+		Run: func(_ context.Context, raw json.RawMessage, _ *tool.ToolContext) (tool.Result, error) {
+			var in struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+				Notes  string `json:"notes"`
+			}
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return tool.Errorf("invalid input: " + err.Error()), nil
+			}
+			status := strings.ToLower(strings.TrimSpace(in.Status))
+			switch status {
+			case "mapped", "flow_traced", "testing", "safe", "not_attackable", "vulnerable", "blocked":
+			default:
+				return tool.Errorf("status must be mapped|flow_traced|testing|safe|not_attackable|vulnerable|blocked"), nil
+			}
+			if (status == "safe" || status == "not_attackable") && strings.TrimSpace(in.Notes) == "" {
+				return tool.Errorf(fmt.Sprintf("%s requires a reason in notes", status)), nil
+			}
+			items, err := store.inputs()
+			if err != nil {
+				return tool.Errorf("read inputs: " + err.Error()), nil
+			}
+			var found *Input
+			for i := range items {
+				if items[i].ID == strings.TrimSpace(in.ID) {
+					found = &items[i]
+					break
+				}
+			}
+			if found == nil {
+				return tool.Errorf(fmt.Sprintf("unknown input id %q: use ListInputs", in.ID)), nil
+			}
+			found.Status = status
+			if note := strings.TrimSpace(in.Notes); note != "" {
+				found.Notes = note
+			}
+			updated, err := store.addInput(*found)
+			if err != nil {
+				return tool.Errorf("update input: " + err.Error()), nil
+			}
+			return tool.Text(fmt.Sprintf("Input %s (%s): status=%s", updated.ID, updated.Name, updated.Status)), nil
 		},
 	})
 }

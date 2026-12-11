@@ -49,7 +49,7 @@ Rules:
   (RecordInput) so later intents can target business logic.
 
 JSON schema:
-{"done": bool, "reason": "short reason", "facts": ["..."], "intents": [{"summary": "...", "rationale": "...", "priority": 5}]}`
+{"done": bool, "reason": "short reason", "facts": ["..."], "intents": [{"summary": "...", "rationale": "...", "priority": 5, "inputs": ["i-..."]}]}`
 
 const workerRole = `# Worker role
 
@@ -90,9 +90,49 @@ record every verified issue. Do not expand into unrelated work.
 - Reply at the end with a concise result: what was tried, what was found, what
   evidence supports it, and what remains.`
 
+const inputPlannerRules = `
+
+# Input-focused mode (this run overrides broad surface review)
+- Map every user-controllable input first. Direct: query, body, JSON, form,
+  header, cookie, path, file upload, GraphQL argument, deep link. Indirect:
+  database/cache/storage, config/env read at request time, another request or a
+  second-order value. Record each with RecordInput: endpoint, source file:line,
+  sink and the ordered source-to-sink flow.
+- After the inventory, propose flow-tracing intents and then focused test
+  intents. Every test intent must name the input IDs it targets in "inputs".
+  Mapping/trace intents may omit "inputs".
+- Test only hypotheses reachable from the assigned input flow. Do not propose
+  unrelated endpoints, broad recon, scanners or surface review that does not
+  belong to an input.
+- Do not mark done while any input is missing a flow or a disposition. Finish
+  each input with UpdateInputStatus (safe|not_attackable|vulnerable, with a
+  reason). A vulnerable input still needs a RecordFinding that passes the
+  finding gates and cites the tested flow.
+- If the target truly has no user-controllable inputs, record a fact starting
+  with "NO_INPUTS:" and mark done.`
+
+const inputWorkerRules = `
+
+# Input-focused mode
+Work only on the input IDs assigned to this intent. Call ListInputs to read
+their full source-to-sink flows. Do not test unrelated endpoints, parameters or
+surface. Mapping/trace intents should record inputs with RecordInput; testing
+intents should test only hypotheses reachable from the assigned flows and cite
+that flow in the evidence. Before finishing, call UpdateInputStatus for every
+assigned input: safe/not_attackable with a reason, or vulnerable after recording
+a finding that passes the finding gates.`
+
 func (o *Orchestrator) plannerSystem() string {
 	base := strings.TrimSpace(o.opts.BasePrompt)
 	role := plannerRole
+	if o.opts.InputFocus {
+		if i := strings.Index(role, "- EXHAUSTIVE COVERAGE:"); i >= 0 {
+			if j := strings.Index(role[i:], "\n- POC-ONLY:"); j >= 0 {
+				role = role[:i] + role[i+j+1:]
+			}
+		}
+		role += inputPlannerRules
+	}
 	if o.opts.MaxIntentsPerRound > 0 {
 		role += fmt.Sprintf("\n- Propose at most %d new intents this round.", o.opts.MaxIntentsPerRound)
 	} else {
@@ -134,8 +174,13 @@ func (o *Orchestrator) plannerInput() string {
 	if cov, ok := o.coverageReport(); ok {
 		writeCoverageBlock(&b, cov)
 	}
+	if irep, ok := o.inputReport(); ok {
+		writeInputBlock(&b, irep)
+	}
 	writeOperatorNotes(&b, o.operatorNotes())
-	if o.opts.Exhaustive {
+	if o.opts.InputFocus {
+		fmt.Fprintf(&b, "# Round\n%d (input-focused: the budget keeps growing until every mapped input is flow-traced and triaged)\n\n", st.Round)
+	} else if o.opts.Exhaustive {
 		fmt.Fprintf(&b, "# Round\n%d (exhaustive: the budget keeps growing until every testable source file is reviewed)\n\n", st.Round)
 	} else {
 		fmt.Fprintf(&b, "# Round\n%d of %d\n\n", st.Round, st.MaxRounds)
@@ -147,7 +192,11 @@ func (o *Orchestrator) plannerInput() string {
 		b.WriteString("(none)\n")
 	}
 	for _, in := range intents {
-		fmt.Fprintf(&b, "- [%s] %s (attempts=%d, findings=%d) %s\n", in.ID, in.Status, in.Attempts, len(in.FindingIDs), in.Summary)
+		inputNote := ""
+		if len(in.InputIDs) > 0 {
+			inputNote = ", inputs=" + strings.Join(in.InputIDs, ",")
+		}
+		fmt.Fprintf(&b, "- [%s] %s (attempts=%d, findings=%d%s) %s\n", in.ID, in.Status, in.Attempts, len(in.FindingIDs), inputNote, in.Summary)
 		if in.Rationale != "" {
 			fmt.Fprintf(&b, "  rationale: %s\n", truncate(in.Rationale, 300))
 		}
@@ -182,6 +231,44 @@ func (o *Orchestrator) coverageReport() (CoverageReport, bool) {
 		return CoverageReport{}, false
 	}
 	return o.opts.Coverage(), true
+}
+
+// inputReport asks the host for the input inventory (input-focused runs).
+func (o *Orchestrator) inputReport() (InputReport, bool) {
+	if !o.opts.InputFocus || o.opts.Inputs == nil {
+		return InputReport{}, false
+	}
+	return o.opts.Inputs(), true
+}
+
+// writeInputBlock renders the input inventory and the trace/triage backlog.
+func writeInputBlock(b *strings.Builder, irep InputReport) {
+	fmt.Fprintf(b, "# Input inventory (input-focused mode)\nTotal: %d (%d direct, %d indirect). Flow traced: %d/%d. Triaged: %d/%d. Vulnerable: %d.\n",
+		irep.Total, irep.Direct, irep.Indirect, irep.FlowTraced, irep.Total, irep.Triaged, irep.Total, irep.Vulnerable)
+	if irep.Total == 0 {
+		b.WriteString("No inputs mapped yet. Map direct and indirect inputs, or record a fact starting with NO_INPUTS: if the target has none.\n\n")
+		return
+	}
+	writeRefs := func(title string, refs []InputRef) {
+		if len(refs) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "%s:\n", title)
+		n := len(refs)
+		if n > coverageListLimit {
+			n = coverageListLimit
+		}
+		for _, r := range refs[:n] {
+			fmt.Fprintf(b, "- [%s] %s | %s/%s | %s | flow=%d | %s:%d | status=%s\n",
+				r.ID, r.Name, r.Direction, inputOrNone(r.Type), inputOrNone(r.Endpoint), r.FlowSteps, r.File, r.Line, inputOrNone(r.Status))
+		}
+		if len(refs) > n {
+			fmt.Fprintf(b, "- ... and %d more\n", len(refs)-n)
+		}
+	}
+	writeRefs("Untraced inputs (trace source-to-sink before testing)", irep.Untraced)
+	writeRefs("Untriaged inputs (finish with UpdateInputStatus)", irep.Untriaged)
+	b.WriteString("Do not mark done while any input is untraced or untriaged.\n\n")
 }
 
 // writeCoverageBlock renders the source backlog the planner must close before
@@ -302,6 +389,30 @@ func (o *Orchestrator) workerSystem(in Intent) string {
 		b.WriteString("\n\n")
 		b.WriteString(hint)
 	}
+	if o.opts.InputFocus {
+		b.WriteString(inputWorkerRules)
+		if irep, ok := o.inputReport(); ok {
+			if len(in.InputIDs) > 0 {
+				b.WriteString("\n\n# Assigned inputs\n")
+				for _, id := range in.InputIDs {
+					found := false
+					for _, r := range irep.All {
+						if r.ID == id {
+							fmt.Fprintf(&b, "- [%s] %s | %s/%s | %s | flow=%d | %s:%d | status=%s\n",
+								r.ID, r.Name, r.Direction, inputOrNone(r.Type), inputOrNone(r.Endpoint), r.FlowSteps, r.File, r.Line, inputOrNone(r.Status))
+							found = true
+							break
+						}
+					}
+					if !found {
+						fmt.Fprintf(&b, "- [%s] (call ListInputs for details)\n", id)
+					}
+				}
+			} else {
+				b.WriteString("\n\n# Assigned inputs\nThis is a mapping/trace intent: record the inputs with RecordInput and do not exploit unrelated surface.\n")
+			}
+		}
+	}
 	if o.opts.Memory != nil {
 		query := strings.TrimSpace(in.Summary + " " + in.Rationale + " " + o.opts.Goal)
 		if lessons := strings.TrimSpace(o.opts.Memory.LessonsFor(query)); lessons != "" {
@@ -312,7 +423,17 @@ func (o *Orchestrator) workerSystem(in Intent) string {
 	return b.String()
 }
 
+func inputOrNone(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "?"
+	}
+	return v
+}
+
 func (o *Orchestrator) workerTask(in Intent) string {
+	if o.opts.InputFocus {
+		return "Execute this intent now. Stay inside the scope and the assigned input flow. Map/trace inputs with RecordInput, test only the assigned flow, update assigned inputs with UpdateInputStatus, then finish with a concise result."
+	}
 	return "Execute this intent now. Stay inside the scope and the intent. Record verified findings, then finish with a concise result."
 }
 

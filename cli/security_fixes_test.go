@@ -186,7 +186,7 @@ func TestPlannerGetsAuthorizedScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	if _, err := runAutoCore(context.Background(), h, "map the app", permission.ModeBypass, nil, nil); err != nil {
+	if _, err := runAutoCore(context.Background(), h, "map the app", permission.ModeBypass, false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(prov.planners) == 0 {

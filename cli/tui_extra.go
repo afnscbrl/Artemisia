@@ -366,6 +366,6 @@ func (m *tuiModel) resumeSession(id string) {
 	if m.hasOrch && strings.TrimSpace(m.orch.Goal) != "" &&
 		(m.orch.Status == orchestrator.StatusPaused || m.orch.Status == orchestrator.StatusRunning) {
 		m.appendChat("system", "paused autonomous run found; resuming: "+m.orch.Goal)
-		m.requestAuto(m.orch.Goal)
+		m.requestAuto(m.orch.Goal, m.orch.InputFocus)
 	}
 }

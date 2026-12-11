@@ -75,7 +75,7 @@ func TestReconWorkerFillsContextBeforePlanning(t *testing.T) {
 	}
 	defer h.Close()
 
-	if _, err := runAutoCore(context.Background(), h, "understand the app", permission.ModeBypass, nil, func(orchestrator.Event) {}); err != nil {
+	if _, err := runAutoCore(context.Background(), h, "understand the app", permission.ModeBypass, false, nil, func(orchestrator.Event) {}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(h.Context(), "Test storefront") {

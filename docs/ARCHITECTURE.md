@@ -87,7 +87,7 @@ Custom tools added by the harness:
 | --- | --- | --- |
 | `HttpRequest` | Precise HTTP(S) tests; saves the full exchange. | `Policy.CheckURL` before send and on every redirect; routes through the egress proxy. |
 | `RecordFinding` / `UpdateFindingStatus` / `RetestFinding` / `ListFindings` | Findings store + per-finding Markdown report. | Local artifacts only (`Permissions` allow; read-only safe). |
-| `RecordEndpoint` / `RecordInput` / `ListEndpoints` / `ListInputs` | Surface map + source-to-sink flows. | Local artifacts only. |
+| `RecordEndpoint` / `RecordInput` / `UpdateInputStatus` / `ListEndpoints` / `ListInputs` | Surface map, source-to-sink flows and input dispositions (`safe`, `not_attackable`, `vulnerable`) for `/auto-input`. | Local artifacts only. |
 | `RecordContext` | Fills/augments the Context tab (never overwrites operator text). | Local artifact only. |
 | `ManageSession` | Named roles with headers, variables and cookie jars; set/delete/list/var/clear cookies. | Local artifact; secrets never echoed. |
 | `ReplayAcross` | Replays one request as multiple roles and reports status/length/body-hash diffs. | Same scope/payload/egress checks as `HttpRequest`. |
@@ -159,23 +159,28 @@ path/command wrapper.
    the reviewed/tested file counts, the excluded count and the unread/untested
    backlog. Three consecutive no-progress rounds end the
    run as `blocked` with the remaining backlog.
-3. **Drain then plan.** Before each planning round, `Run` calls `runPending`
+3. **Input-focused mode.** `/auto-input` sets `Options.InputFocus` and an
+   `Inputs` reporter. The planner receives the direct/indirect input inventory
+   and is told to map every input, trace its source-to-sink flow and test only
+   those flows. `InputReport.Complete` gates done on flow-traced + triaged
+   inputs; workers get the assigned input IDs and use `UpdateInputStatus`.
+4. **Drain then plan.** Before each planning round, `Run` calls `runPending`
    to finish any intents still pending from earlier rounds (a resumed run, a
    manual retry, or an interrupted worker). Only then is the planner asked, so
    it always sees settled results and no old work runs behind the new plan.
-4. **Planner** (`orchestrator.Plan`) returns JSON intents; the planner prompt
+5. **Planner** (`orchestrator.Plan`) returns JSON intents; the planner prompt
    includes the goal, application context, scope, source-first hint, facts,
    intent history and lessons retrieved for the current goal (not a fixed
    global block). Workers are instructed to call `SearchLessons` for their
    intent before acting.
-5. **Workers** execute intents concurrently under a live-adjustable limit
+6. **Workers** execute intents concurrently under a live-adjustable limit
    (`SetMaxWorkers`, Agents tab `−`/`+`). Each worker records findings and the
    intent result is written back to `orchestration.json`.
-6. **Approvals.** Interactive auto runs route worker guardrail requests to the
+7. **Approvals.** Interactive auto runs route worker guardrail requests to the
    **Ask tab** (`tuiBridge.ask`); the worker blocks until the operator allows or
    denies, with no timeout. Non-interactive runs fail closed or rely on the
    `--allow-install`/`--allow-dangerous` flags.
-7. **Operator steering.** The Chat tab stays live during a run: a typed message
+8. **Operator steering.** The Chat tab stays live during a run: a typed message
    is forwarded to the orchestrator (`Orchestrator.Steer`) and injected into the
    next planner round and that round's worker prompts as authoritative guidance.
    Messages sent before the orchestrator attaches (during the bootstrap recon
@@ -184,12 +189,12 @@ path/command wrapper.
    interface. A `/chat <prompt>` message is the exception: it runs one
    main-agent (`app.sess`) turn in parallel with its own cancel state and is not
    sent to the planner.
-8. **Resolve.** Blocked/failed intents appear in the **Resolve** tab. Retry
+9. **Resolve.** Blocked/failed intents appear in the **Resolve** tab. Retry
    (`Orchestrator.RetryIntent`) resets one to pending so the next round
    re-dispatches it; accept (`ResolveIntent`) closes it as done. Both persist to
    `orchestration.json`; they act on the live run (there is no live loop after a
    run completes, so restart `/auto` with the same goal to resume).
-9. **Pause/resume.** `/pause` marks the live orchestration `paused` before the
+10. **Pause/resume.** `/pause` marks the live orchestration `paused` before the
    UI cancels its context (`Orchestrator.Pause`); `/resume <session-id>` loads the
    session and continues a paused or interrupted running goal. Re-running
    `--auto` with the same goal also resumes an unfinished `orchestration.json`;
@@ -248,5 +253,6 @@ egress plus a disposable VM/container when assessing untrusted targets.
 - [`mobile-lab.md`](mobile-lab.md) — manifest map, device lab, proxy/CA, pinning.
 - [`scanners.md`](scanners.md) — opt-in deterministic scanners.
 - [`coverage.md`](coverage.md) — file-level Code Read coverage and exclusions.
+- [`input-focus.md`](input-focus.md) — `/auto-input` input-driven mode.
 - [`docs/rsi-lessons.md`](rsi-lessons.md) — RSI behaviour.
 - `scripts/verify.sh` — local checks.

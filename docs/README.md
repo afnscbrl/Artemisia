@@ -10,6 +10,7 @@
 - [`mobile-lab.md`](mobile-lab.md) — manifest mapping, device lab, proxy/CA and pinning.
 - [`scanners.md`](scanners.md) — opt-in deterministic scanners and candidate import.
 - [`coverage.md`](coverage.md) — file-level Code Read coverage and exclusions.
+- [`input-focus.md`](input-focus.md) — `/auto-input` input-driven planner/worker mode.
 - [`rsi-lessons.md`](rsi-lessons.md) — evidence-gated lesson memory.
 - [`container.md`](container.md) — hardened container image, usage and threat model.
 

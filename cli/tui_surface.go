@@ -59,21 +59,24 @@ func (m *tuiModel) renderEndpoints() string {
 func (m *tuiModel) renderInputs() string {
 	items := append([]Input(nil), m.inputs...)
 	sortInputs(items)
-	direct, indirect := 0, 0
+	direct, indirect, triaged := 0, 0, 0
 	for _, in := range items {
 		if strings.EqualFold(in.Direction, "indirect") {
 			indirect++
 		} else {
 			direct++
 		}
+		if inputTriaged(in) {
+			triaged++
+		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %s\n\n", stHeading.Render("Inputs"),
-		stMuted.Render(fmt.Sprintf("%d mapped · %d direct · %d indirect", len(items), direct, indirect)))
+		stMuted.Render(fmt.Sprintf("%d mapped · %d direct · %d indirect · %d triaged", len(items), direct, indirect, triaged)))
 	if len(items) == 0 {
 		return b.String() + stMuted.Render("No inputs mapped yet. The agent records them with the RecordInput tool.")
 	}
-	fmt.Fprintf(&b, "%-9s %-8s %-22s %-30s %-24s %s\n", "DIRECTION", "TYPE", "NAME", "ENDPOINT", "SOURCE", "SINK")
+	fmt.Fprintf(&b, "%-9s %-8s %-22s %-28s %-12s %-22s %s\n", "DIRECTION", "TYPE", "NAME", "ENDPOINT", "STATUS", "SOURCE", "SINK")
 	b.WriteString(stMuted.Render(strings.Repeat("─", maxInt(20, m.viewport.Width-2))) + "\n")
 	cursor := m.inputCursor
 	if cursor >= len(items) {
@@ -87,12 +90,13 @@ func (m *tuiModel) renderInputs() string {
 		if in.Line > 0 {
 			source = fmt.Sprintf("%s:%d", in.File, in.Line)
 		}
-		line := fmt.Sprintf("%-9s %-8s %-22s %-30s %-24s %s",
+		line := fmt.Sprintf("%-9s %-8s %-22s %-28s %-12s %-22s %s",
 			truncate(in.Direction, 9),
 			truncate(orDefault(in.Type, "other"), 8),
 			truncate(in.Name, 22),
-			truncate(orNone(in.Endpoint), 30),
-			truncate(source, 24),
+			truncate(orNone(in.Endpoint), 28),
+			truncate(orDefault(in.Status, "mapped"), 12),
+			truncate(source, 22),
 			truncate(orNone(in.Sink), 30))
 		if i == cursor {
 			b.WriteString(stAccent.Render("› ") + stAccent.Render(line) + "\n")
@@ -109,7 +113,7 @@ func (m *tuiModel) renderInputFlow(in *Input) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s\n", stHeading.Render(in.Name), stMuted.Render("["+in.Direction+" · "+orDefault(in.Type, "other")+"]"))
+	fmt.Fprintf(&b, "%s  %s\n", stHeading.Render(in.Name), stMuted.Render("["+in.Direction+" · "+orDefault(in.Type, "other")+" · status="+orDefault(in.Status, "mapped")+"]"))
 	if in.Endpoint != "" {
 		fmt.Fprintf(&b, "%s %s\n", stMuted.Render("endpoint:"), in.Endpoint)
 	}
@@ -126,6 +130,9 @@ func (m *tuiModel) renderInputFlow(in *Input) string {
 	}
 	if in.Description != "" {
 		fmt.Fprintf(&b, "%s %s\n", stMuted.Render("about:   "), truncate(in.Description, maxInt(20, m.width-12)))
+	}
+	if in.Notes != "" {
+		fmt.Fprintf(&b, "%s %s\n", stMuted.Render("notes:   "), truncate(in.Notes, maxInt(20, m.width-12)))
 	}
 
 	b.WriteString("\n" + stHeading.Render("Flow (source → sink)") + "\n")

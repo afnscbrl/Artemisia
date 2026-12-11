@@ -122,7 +122,7 @@ TUI also prints the active id on exit so it can be passed back to either flag.
 | Browser flows | `Skill(playwright-cli)` |
 | Findings | `RecordFinding` / `ListFindings` → JSONL store + one Markdown report per finding |
 | RSI | `SearchLessons` (relevant lessons for the current intent) / `ListLessons` → evidence-gated memory |
-| Surface mapping | `RecordEndpoint` / `RecordInput` (direct + indirect, source-to-sink flow) → Endpoints and Inputs tabs |
+| Surface mapping | `RecordEndpoint` / `RecordInput` (direct + indirect, source-to-sink flow) / `UpdateInputStatus` → Endpoints and Inputs tabs |
 | Sessions | JSONL transcript + resume; `/sessions`, `/session`, `/pause`, `/resume <id>` |
 
 ## Tabbed TUI
@@ -151,7 +151,7 @@ The same agent loop is observed through tabs:
 Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scroll,
 `Enter` sends, `Esc` cancels the running turn, `Ctrl+C` quits. In Chat, type
 `/auto <goal>` to start the planner/worker loop; the view switches to Agents and
-updates live. Other commands: `/chat <prompt>` (parallel main-agent turn),
+updates live. Other commands: `/auto-input [goal]` (input-focused planner/worker run), `/chat <prompt>` (parallel main-agent turn),
 `/model [id]` and `/provider [name]` (switch the model or the access profile
 in-place — the live session and workers pick it up on the next call),
 `/context`, `/endpoints`, `/inputs`, `/skills`, `/mcp`, `/findings`, `/rsi`,
@@ -211,6 +211,12 @@ graph server.
 /auto Audit ./src for authz bugs and prove one
 ```
 
+- **Input-focused mode.** `/auto-input [goal]` starts the same loop with
+  `InputFocus`: the planner maps every direct and indirect input, traces each
+  source-to-sink flow and tests only vulnerabilities reachable from those flows.
+  Every input must end `safe`, `not_attackable` or `vulnerable` (with evidence)
+  before the run can finish; a target with no inputs needs a `NO_INPUTS:` fact.
+  See [`docs/input-focus.md`](docs/input-focus.md).
 - **Recon first.** Before planning, one bounded read-only worker inventories the
   project and fills the **Context** tab through `RecordContext`. It never
   overwrites operator-provided context; when context already exists it only
@@ -613,6 +619,7 @@ repeated dead-ends.
 - [`docs/mobile-lab.md`](docs/mobile-lab.md)
 - [`docs/scanners.md`](docs/scanners.md)
 - [`docs/coverage.md`](docs/coverage.md)
+- [`docs/input-focus.md`](docs/input-focus.md)
 - [`docs/rsi-lessons.md`](docs/rsi-lessons.md)
 
 ## License

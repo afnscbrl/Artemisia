@@ -35,6 +35,7 @@ type Intent struct {
 	Result     string    `json:"result,omitempty"`
 	Error      string    `json:"error,omitempty"`
 	FindingIDs []string  `json:"finding_ids,omitempty"`
+	InputIDs   []string  `json:"input_ids,omitempty"`
 	Attempts   int       `json:"attempts,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -53,6 +54,7 @@ type State struct {
 	// may be extended (up to Options.MaxTotalIntentsHard) while the planner still
 	// proposes work.
 	MaxTotalIntents int       `json:"max_total_intents,omitempty"`
+	InputFocus      bool      `json:"input_focus,omitempty"`
 	NextTurn        int       `json:"next_turn"`
 	Intents         []Intent  `json:"intents"`
 	Facts           []string  `json:"facts,omitempty"`
@@ -106,6 +108,45 @@ func (c CoverageReport) Complete() bool {
 	return c.ReadFiles >= c.TotalFiles
 }
 
+// InputRef is one direct or indirect input in the input-focused inventory.
+type InputRef struct {
+	ID        string
+	Name      string
+	Type      string
+	Direction string
+	Endpoint  string
+	File      string
+	Line      int
+	Sink      string
+	SinkFile  string
+	SinkLine  int
+	FlowSteps int
+	Status    string
+	Notes     string
+}
+
+// InputReport is the host's input inventory for an input-focused run.
+type InputReport struct {
+	Total      int
+	Direct     int
+	Indirect   int
+	FlowTraced int
+	Triaged    int
+	Vulnerable int
+	All        []InputRef
+	Untraced   []InputRef
+	Untriaged  []InputRef
+}
+
+// Complete reports whether every mapped input has a flow and a final
+// disposition.
+func (r InputReport) Complete() bool {
+	if r.Total <= 0 {
+		return false
+	}
+	return r.FlowTraced >= r.Total && r.Triaged >= r.Total
+}
+
 // Options configures an orchestration run.
 type Options struct {
 	Provider llm.Provider
@@ -149,6 +190,13 @@ type Options struct {
 	Exhaustive bool
 	// Coverage reports source-review progress. nil disables the coverage gate.
 	Coverage func() CoverageReport
+
+	// InputFocus turns the run into an input-driven engagement: every direct and
+	// indirect input must be mapped, its source-to-sink flow traced and its
+	// disposition recorded before the run can finish.
+	InputFocus bool
+	// Inputs reports the current input inventory. nil disables the input gate.
+	Inputs func() InputReport
 }
 
 const (
@@ -196,11 +244,13 @@ type Orchestrator struct {
 	// Run then records StatusPaused instead of a generic cancellation.
 	pauseRequested atomic.Bool
 
-	// Exhaustive-mode progress tracking: stallRounds counts consecutive rounds
-	// that neither added intents nor reviewed new files; lastReadFiles is the
-	// reviewed-file count observed on the previous gate check.
-	stallRounds   int
-	lastReadFiles int
+	// Exhaustive/input progress tracking: stallRounds counts consecutive rounds
+	// that neither added intents nor advanced coverage; lastReadFiles and the
+	// input counters are the values observed on the previous gate check.
+	stallRounds       int
+	lastReadFiles     int
+	lastFlowInputs    int
+	lastTriagedInputs int
 }
 
 // Pause asks the run to stop at the next cancellation point. The caller must
@@ -237,6 +287,9 @@ func New(opts Options) (*Orchestrator, error) {
 	o.workerLimit.Store(int32(opts.MaxWorkers))
 	if opts.Resume {
 		if st, err := loadState(o.statePath()); err == nil && st != nil && st.Goal == opts.Goal && (st.Status == StatusRunning || st.Status == StatusBlocked || st.Status == StatusPaused) {
+			if st.InputFocus {
+				o.opts.InputFocus = true
+			}
 			for i := range st.Intents {
 				if st.Intents[i].Status == StatusRunning {
 					st.Intents[i].Status = StatusPending
@@ -244,6 +297,10 @@ func New(opts Options) (*Orchestrator, error) {
 				}
 			}
 			o.state = st
+			if opts.InputFocus && !o.state.InputFocus {
+				o.state.InputFocus = true
+				_ = o.saveLocked()
+			}
 			o.opts.MaxRounds = st.MaxRounds
 			if o.state.MaxTotalIntents <= 0 {
 				o.state.MaxTotalIntents = opts.MaxTotalIntents
@@ -262,6 +319,7 @@ func New(opts Options) (*Orchestrator, error) {
 		Status:          StatusRunning,
 		MaxRounds:       opts.MaxRounds,
 		MaxTotalIntents: opts.MaxTotalIntents,
+		InputFocus:      opts.InputFocus,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -612,21 +670,22 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 		pending := o.countPendingLocked()
 		o.mu.Unlock()
 		coverageOK, cov := o.coverageState()
+		inputsOK, irep := o.inputState()
 		if resp.Done && pending == 0 {
-			if coverageOK {
-				return o.finish(StatusDone, o.doneReason(resp.Reason, cov))
+			if coverageOK && inputsOK {
+				return o.finish(StatusDone, o.doneReason(resp.Reason, cov, irep))
 			}
-			if o.deferDone(cov, added) {
+			if o.deferDone(cov, irep, added) {
 				continue
 			}
-			return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
+			return o.finish(StatusBlocked, o.completionBlockedReason(cov, irep))
 		}
 		if pending == 0 {
-			if o.opts.Exhaustive && !coverageOK {
-				if o.deferDone(cov, added) {
+			if (o.opts.Exhaustive && !coverageOK) || (o.opts.InputFocus && !inputsOK) {
+				if o.deferDone(cov, irep, added) {
 					continue
 				}
-				return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
+				return o.finish(StatusBlocked, o.completionBlockedReason(cov, irep))
 			}
 			reason := strings.TrimSpace(resp.Reason)
 			if reason == "" {
@@ -647,13 +706,14 @@ func (o *Orchestrator) Run(ctx context.Context) (State, error) {
 			o.mu.Unlock()
 			if pending == 0 {
 				coverageOK, cov = o.coverageState()
-				if !coverageOK {
-					if o.deferDone(cov, added) {
+				inputsOK, irep := o.inputState()
+				if !coverageOK || !inputsOK {
+					if o.deferDone(cov, irep, added) {
 						continue
 					}
-					return o.finish(StatusBlocked, o.coverageBlockedReason(cov))
+					return o.finish(StatusBlocked, o.completionBlockedReason(cov, irep))
 				}
-				return o.finish(StatusDone, o.doneReason(resp.Reason, cov))
+				return o.finish(StatusDone, o.doneReason(resp.Reason, cov, irep))
 			}
 		}
 
@@ -693,51 +753,33 @@ func (o *Orchestrator) coverageState() (bool, CoverageReport) {
 	return cov.Complete(), cov
 }
 
-// deferDone rejects an early "done" while source files remain unreviewed. It
-// returns false after exhaustiveStallLimit consecutive rounds without new
-// intents or reviewed files, so a broken planner cannot loop forever.
-func (o *Orchestrator) deferDone(cov CoverageReport, added int) bool {
-	if !o.opts.Exhaustive {
-		return false
+// inputState reports whether an input-focused run has mapped and triaged every
+// input. A zero-input run is allowed only after the planner records a NO_INPUTS
+// fact; otherwise it is deferred so the planner maps the surface first.
+func (o *Orchestrator) inputState() (bool, InputReport) {
+	if !o.opts.InputFocus || o.opts.Inputs == nil {
+		return true, InputReport{}
 	}
+	rep := o.opts.Inputs()
+	if rep.Total == 0 {
+		return o.hasNoInputsFact(), rep
+	}
+	return rep.Complete(), rep
+}
+
+func (o *Orchestrator) hasNoInputsFact() bool {
 	o.mu.Lock()
-	progress := added > 0 || cov.ReadFiles > o.lastReadFiles
-	if cov.ReadFiles > o.lastReadFiles {
-		o.lastReadFiles = cov.ReadFiles
+	defer o.mu.Unlock()
+	for _, f := range o.state.Facts {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(f)), "no_inputs") {
+			return true
+		}
 	}
-	if progress {
-		o.stallRounds = 0
-	} else {
-		o.stallRounds++
-	}
-	stall := o.stallRounds
-	o.mu.Unlock()
-
-	msg := fmt.Sprintf("done deferred: %d/%d source files reviewed; asking the planner to close the remaining backlog", cov.ReadFiles, cov.TotalFiles)
-	if cov.TotalFiles <= 0 {
-		msg = "done deferred: source coverage is still incomplete; asking the planner for more work"
-	}
-	if !progress {
-		msg += fmt.Sprintf(" (stalled round %d/%d)", stall, exhaustiveStallLimit)
-	}
-	o.emit(Event{Kind: "extend", Message: msg})
-	return stall < exhaustiveStallLimit
+	return false
 }
 
-// doneReason annotates the planner's completion reason with coverage numbers.
-func (o *Orchestrator) doneReason(reason string, cov CoverageReport) string {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		reason = "planner judged the goal met"
-	}
-	if cov.Indexed && cov.TotalFiles > 0 {
-		reason += fmt.Sprintf(" (coverage: %d/%d source files reviewed; tested %d/%d files; %d non-testable files excluded)",
-			cov.ReadFiles, cov.TotalFiles, cov.TestedFiles, cov.TotalFiles, cov.ExcludedFiles)
-	}
-	return reason
-}
-
-// coverageBlockedReason explains why an exhaustive run stopped early.
+// coverageBlockedReason explains why an exhaustive source-coverage run stopped
+// early.
 func (o *Orchestrator) coverageBlockedReason(cov CoverageReport) string {
 	reason := fmt.Sprintf("planner stopped before covering the source tree: %d/%d files reviewed", cov.ReadFiles, cov.TotalFiles)
 	if len(cov.UnreadFiles) > 0 {
@@ -748,6 +790,127 @@ func (o *Orchestrator) coverageBlockedReason(cov CoverageReport) string {
 		reason += "; unread: " + strings.Join(cov.UnreadFiles[:n], ", ")
 	}
 	return reason
+}
+
+// inputBlockedReason explains why an input-focused run stopped early.
+func (o *Orchestrator) inputBlockedReason(irep InputReport) string {
+	if irep.Total == 0 {
+		return "input-focused run stopped before mapping any input"
+	}
+	reason := fmt.Sprintf("input-focused run stopped before triaging every input: %d/%d flow-traced, %d/%d triaged",
+		irep.FlowTraced, irep.Total, irep.Triaged, irep.Total)
+	if len(irep.Untraced) > 0 {
+		reason += "; untraced: " + inputRefList(irep.Untraced, 5)
+	}
+	if len(irep.Untriaged) > 0 {
+		reason += "; untriaged: " + inputRefList(irep.Untriaged, 5)
+	}
+	return reason
+}
+
+func inputRefList(refs []InputRef, limit int) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	if limit <= 0 || limit > len(refs) {
+		limit = len(refs)
+	}
+	out := make([]string, 0, limit)
+	for _, r := range refs[:limit] {
+		label := r.ID
+		if r.Name != "" {
+			label += " " + r.Name
+		}
+		out = append(out, label)
+	}
+	if len(refs) > limit {
+		out = append(out, fmt.Sprintf("... and %d more", len(refs)-limit))
+	}
+	return strings.Join(out, ", ")
+}
+
+// deferDone rejects an early "done" while source or input coverage is
+// incomplete. It returns false after exhaustiveStallLimit consecutive rounds
+// without new intents or progress, so a broken planner cannot loop forever.
+func (o *Orchestrator) deferDone(cov CoverageReport, irep InputReport, added int) bool {
+	if !o.opts.Exhaustive && !o.opts.InputFocus {
+		return false
+	}
+	o.mu.Lock()
+	progress := added > 0 || cov.ReadFiles > o.lastReadFiles ||
+		irep.FlowTraced > o.lastFlowInputs || irep.Triaged > o.lastTriagedInputs
+	if cov.ReadFiles > o.lastReadFiles {
+		o.lastReadFiles = cov.ReadFiles
+	}
+	if irep.FlowTraced > o.lastFlowInputs {
+		o.lastFlowInputs = irep.FlowTraced
+	}
+	if irep.Triaged > o.lastTriagedInputs {
+		o.lastTriagedInputs = irep.Triaged
+	}
+	if progress {
+		o.stallRounds = 0
+	} else {
+		o.stallRounds++
+	}
+	stall := o.stallRounds
+	o.mu.Unlock()
+
+	var parts []string
+	if o.opts.Exhaustive && !cov.Complete() {
+		if cov.TotalFiles <= 0 {
+			parts = append(parts, "source coverage is still incomplete")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d/%d source files reviewed", cov.ReadFiles, cov.TotalFiles))
+		}
+	}
+	if o.opts.InputFocus {
+		if irep.Total == 0 {
+			parts = append(parts, "no inputs mapped yet (map direct/indirect inputs or record a NO_INPUTS fact)")
+		} else if irep.FlowTraced < irep.Total || irep.Triaged < irep.Total {
+			parts = append(parts, fmt.Sprintf("inputs: %d/%d flow-traced, %d/%d triaged",
+				irep.FlowTraced, irep.Total, irep.Triaged, irep.Total))
+		}
+	}
+	msg := "done deferred: " + strings.Join(parts, "; ") + "; asking the planner to close the remaining backlog"
+	if !progress {
+		msg += fmt.Sprintf(" (stalled round %d/%d)", stall, exhaustiveStallLimit)
+	}
+	o.emit(Event{Kind: "extend", Message: msg})
+	return stall < exhaustiveStallLimit
+}
+
+// doneReason annotates the planner's completion reason with coverage numbers.
+func (o *Orchestrator) doneReason(reason string, cov CoverageReport, irep InputReport) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "planner judged the goal met"
+	}
+	if cov.Indexed && cov.TotalFiles > 0 {
+		reason += fmt.Sprintf(" (coverage: %d/%d source files reviewed; tested %d/%d files; %d non-testable files excluded)",
+			cov.ReadFiles, cov.TotalFiles, cov.TestedFiles, cov.TotalFiles, cov.ExcludedFiles)
+	}
+	if o.opts.InputFocus && irep.Total > 0 {
+		reason += fmt.Sprintf(" (inputs: %d/%d triaged, %d/%d flow-traced, %d vulnerable)",
+			irep.Triaged, irep.Total, irep.FlowTraced, irep.Total, irep.Vulnerable)
+	}
+	return reason
+}
+
+// completionBlockedReason explains why an exhaustive/input-focused run stopped
+// early.
+func (o *Orchestrator) completionBlockedReason(cov CoverageReport, irep InputReport) string {
+	var parts []string
+	if o.opts.Exhaustive && !cov.Complete() {
+		parts = append(parts, o.coverageBlockedReason(cov))
+	}
+	if o.opts.InputFocus {
+		parts = append(parts, o.inputBlockedReason(irep))
+	}
+	if len(parts) == 0 {
+		return "planner stopped before completion"
+	}
+	return strings.Join(parts, "; ")
 }
 
 // extendRounds grows the round budget by a step (up to the hard ceiling) when the
@@ -790,9 +953,10 @@ type planResponse struct {
 	Reason  string   `json:"reason"`
 	Facts   []string `json:"facts"`
 	Intents []struct {
-		Summary   string `json:"summary"`
-		Rationale string `json:"rationale"`
-		Priority  int    `json:"priority"`
+		Summary   string   `json:"summary"`
+		Rationale string   `json:"rationale"`
+		Priority  int      `json:"priority"`
+		Inputs    []string `json:"inputs"`
 	} `json:"intents"`
 }
 
@@ -922,6 +1086,7 @@ func (o *Orchestrator) applyPlan(resp planResponse) int {
 			Summary:   summary,
 			Rationale: strings.TrimSpace(in.Rationale),
 			Priority:  priority,
+			InputIDs:  append([]string(nil), in.Inputs...),
 			Status:    StatusPending,
 			CreatedAt: now,
 			UpdatedAt: now,

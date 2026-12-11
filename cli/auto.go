@@ -120,6 +120,7 @@ func (h *app) workerTools(intentID string, policy *guardrails.Policy) []tool.Cor
 		newSearchLessonsTool(h.rsi),
 		newRecordEndpointTool(h.surface),
 		newRecordInputTool(h.surface),
+		newUpdateInputStatusTool(h.surface),
 		newListEndpointsTool(h.surface),
 		newListInputsTool(h.surface),
 		tool.NewWebFetch(tool.WebFetchConfig{Proxy: proxyURL, CACert: h.cfg.ProxyCA}),
@@ -207,6 +208,52 @@ func (h *app) coverageReport(limit int) orchestrator.CoverageReport {
 	return rep
 }
 
+// inputReport adapts the surface store to the orchestrator's input-focused
+// gate. All inputs are included for assigned-input prompts; the backlogs are
+// capped so the planner prompt stays bounded.
+func (h *app) inputReport(limit int) orchestrator.InputReport {
+	if h == nil || h.surface == nil {
+		return orchestrator.InputReport{}
+	}
+	if limit <= 0 {
+		limit = 80
+	}
+	items, err := h.surface.inputs()
+	if err != nil {
+		return orchestrator.InputReport{}
+	}
+	rep := orchestrator.InputReport{}
+	for _, in := range items {
+		ref := orchestrator.InputRef{
+			ID: in.ID, Name: in.Name, Type: in.Type, Direction: in.Direction,
+			Endpoint: in.Endpoint, File: in.File, Line: in.Line, Sink: in.Sink,
+			SinkFile: in.SinkFile, SinkLine: in.SinkLine, FlowSteps: len(in.Flow),
+			Status: in.Status, Notes: in.Notes,
+		}
+		rep.Total++
+		if strings.EqualFold(in.Direction, "indirect") {
+			rep.Indirect++
+		} else {
+			rep.Direct++
+		}
+		if inputFlowTraced(in) {
+			rep.FlowTraced++
+		} else if len(rep.Untraced) < limit {
+			rep.Untraced = append(rep.Untraced, ref)
+		}
+		if inputTriaged(in) {
+			rep.Triaged++
+			if strings.EqualFold(in.Status, "vulnerable") {
+				rep.Vulnerable++
+			}
+		} else if len(rep.Untriaged) < limit {
+			rep.Untriaged = append(rep.Untriaged, ref)
+		}
+		rep.All = append(rep.All, ref)
+	}
+	return rep
+}
+
 func (h *app) findingsForIntent(intentID string) []string {
 	items, err := h.findings.list("")
 	if err != nil {
@@ -223,7 +270,7 @@ func (h *app) findingsForIntent(intentID string) []string {
 
 // runAuto runs the planner/worker loop for one goal. interactive controls
 // whether the operator can be asked to auto-approve worker tools.
-func (u *ui) runAuto(ctx context.Context, h *app, goal string, interactive bool) (orchestrator.State, error) {
+func (u *ui) runAuto(ctx context.Context, h *app, goal string, interactive, inputFocus bool) (orchestrator.State, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
 		return orchestrator.State{}, fmt.Errorf("autonomous mode needs a goal: /auto <goal>")
@@ -241,7 +288,7 @@ func (u *ui) runAuto(ctx context.Context, h *app, goal string, interactive bool)
 			return u.approveGuardrail(ctx, category, reason)
 		}
 	}
-	state, err := runAutoCore(turnCtx, h, goal, mode, ask, u.printAutoEvent)
+	state, err := runAutoCore(turnCtx, h, goal, mode, inputFocus, ask, u.printAutoEvent)
 	u.printAutoState(state, filepath.Join(h.dir, "orchestration.json"))
 	return state, err
 }
@@ -260,7 +307,7 @@ func engagementScope(cfg Config) string {
 // runAutoCore runs the planner/worker loop with a caller-supplied event sink.
 // The REPL and the TUI share it. When ask is non-nil, worker guardrail requests
 // are routed to the operator and the worker blocks until they answer.
-func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode, ask func(context.Context, string, string) bool, onEvent func(orchestrator.Event)) (orchestrator.State, error) {
+func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode, inputFocus bool, ask func(context.Context, string, string) bool, onEvent func(orchestrator.Event)) (orchestrator.State, error) {
 	runID := h.sessionID + "-auto"
 	memory := &autoMemory{rt: h.rsi, runID: rsi.AnonymizeSession(runID)}
 	policy := h.workerPolicy(ask)
@@ -275,10 +322,14 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 	// intent count is left to the planner (MaxIntentsPerRound 0 unless --intents).
 	rounds, totalIntents := engagementBudget(h.cfg.WorkingDir, h.Context(), h.cfg.AutoRounds, h.cfg.AutoMaxIntents)
 	if onEvent != nil {
+		modeNote := "exhaustive mode keeps planning until every testable source file is reviewed"
+		if inputFocus {
+			modeNote = "input-focused mode keeps planning until every mapped input is flow-traced and triaged"
+		}
 		onEvent(orchestrator.Event{
 			Kind: "budget",
-			Message: fmt.Sprintf("plan sized to the repo: %d initial rounds, %d initial intents; exhaustive mode keeps planning until every testable source file is reviewed",
-				rounds, totalIntents),
+			Message: fmt.Sprintf("plan sized to the repo: %d initial rounds, %d initial intents; %s",
+				rounds, totalIntents, modeNote),
 		})
 	}
 
@@ -307,6 +358,10 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 		}), nil
 	}
 
+	var coverageFn func() orchestrator.CoverageReport
+	if !inputFocus {
+		coverageFn = func() orchestrator.CoverageReport { return h.coverageReport(80) }
+	}
 	o, err := orchestrator.New(orchestrator.Options{
 		Provider:           h.prov,
 		Goal:               goal,
@@ -329,7 +384,9 @@ func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode,
 		MaxTotalIntents:    totalIntents,
 		MaxWorkers:         h.AutoWorkers(),
 		Exhaustive:         true,
-		Coverage:           func() orchestrator.CoverageReport { return h.coverageReport(80) },
+		InputFocus:         inputFocus,
+		Inputs:             func() orchestrator.InputReport { return h.inputReport(80) },
+		Coverage:           coverageFn,
 		// Reuse a configured output cap for the planner too; the orchestrator
 		// raises it further when a reasoning model returns an empty reply.
 		PlannerMaxTokens: h.cfg.MaxTokens,

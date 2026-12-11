@@ -229,13 +229,14 @@ const (
 type modalState struct {
 	Kind modalKind
 
-	Title  string
-	Body   string
-	Name   string
-	Input  json.RawMessage
-	Goal   string
-	Multi  bool
-	Option []bool
+	Title      string
+	Body       string
+	Name       string
+	Input      json.RawMessage
+	Goal       string
+	InputFocus bool
+	Multi      bool
+	Option     []bool
 
 	Editor   textinput.Model
 	OnSubmit func(string)
@@ -370,7 +371,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		startupPrompt, startupGoal := m.startupPrompt, m.startupGoal
 		m.startupGoal, m.startupPrompt = "", ""
 		if startupGoal != "" {
-			m.requestAuto(startupGoal)
+			m.requestAuto(startupGoal, false)
 			return m, waitTUIEvent(m.bridge)
 		}
 		if startupPrompt != "" {
@@ -1020,7 +1021,7 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			goal := md.Goal
 			m.modal = nil
 			m.autoApprove = true
-			m.startAuto(goal, permission.ModeBypass)
+			m.startAuto(goal, permission.ModeBypass, md.InputFocus)
 		case "n", "esc":
 			m.modal = nil
 			m.appendChat("system", "autonomous run canceled")
@@ -1169,11 +1170,17 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.shutdown()
 		return tea.Quit
 	case cmd == "/help":
-		m.appendChat("system", "commands: /auto <goal>, /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /coverage, /session, /sessions, /pause, /resume <session-id>, /yes, /clear, /quit")
+		m.appendChat("system", "commands: /auto <goal>, /auto-input [goal] (input-focused), /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /coverage, /session, /sessions, /pause, /resume <session-id>, /yes, /clear, /quit")
 		m.setTab(tabChat)
 	case cmd == "/auto":
 		goal := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
-		m.requestAuto(goal)
+		m.requestAuto(goal, false)
+	case cmd == "/auto-input":
+		goal := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+		if goal == "" {
+			goal = "Map every direct and indirect input, trace each source-to-sink flow, and test only vulnerabilities reachable from those flows."
+		}
+		m.requestAuto(goal, true)
 	case cmd == "/chat":
 		prompt := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		m.startChatTurn(prompt)
@@ -1341,10 +1348,10 @@ func (m *tuiModel) autoMode() (permission.Mode, bool) {
 	return "", false
 }
 
-func (m *tuiModel) requestAuto(goal string) {
+func (m *tuiModel) requestAuto(goal string, inputFocus bool) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
-		m.appendChat("system", "usage: /auto <goal>")
+		m.appendChat("system", "usage: /auto <goal> or /auto-input [goal]")
 		return
 	}
 	if m.running {
@@ -1353,17 +1360,22 @@ func (m *tuiModel) requestAuto(goal string) {
 	}
 	mode, ok := m.autoMode()
 	if !ok {
+		title := "Autonomous run"
+		body := "Workers run without per-tool prompts. Auto-approve tool calls for this run?"
+		if inputFocus {
+			title = "Input-focused autonomous run"
+			body = "The planner will map direct/indirect inputs, trace their flows and test only those flows. Workers run without per-tool prompts. Auto-approve tool calls for this run?"
+		}
 		m.modal = &modalState{
-			Kind: modalConfirmAuto, Title: "Autonomous run", Goal: goal,
-			Body: "Workers run without per-tool prompts. Auto-approve tool calls for this run?",
+			Kind: modalConfirmAuto, Title: title, Body: body, Goal: goal, InputFocus: inputFocus,
 		}
 		m.refreshViewport()
 		return
 	}
-	m.startAuto(goal, mode)
+	m.startAuto(goal, mode, inputFocus)
 }
 
-func (m *tuiModel) startAuto(goal string, mode permission.Mode) {
+func (m *tuiModel) startAuto(goal string, mode permission.Mode, inputFocus bool) {
 	if m.running {
 		return
 	}
@@ -1375,14 +1387,18 @@ func (m *tuiModel) startAuto(goal string, mode permission.Mode) {
 	m.hasOrch = false
 	m.orch = orchestrator.State{}
 	m.planner = agentRow{ID: "planner", Status: "planning", Summary: goal, Updated: time.Now()}
-	m.appendChat("system", "autonomous goal: "+goal)
+	if inputFocus {
+		m.appendChat("system", "input-focused autonomous goal: "+goal)
+	} else {
+		m.appendChat("system", "autonomous goal: "+goal)
+	}
 	m.appendChat("system", "auto mode: type here to send guidance to the planner; /chat <prompt> talks to the main agent in parallel (not the planner); Tab → Agents for live status; esc cancels.")
 	m.appendActivity("auto goal: " + truncate(goal, 160))
 	m.refreshViewport()
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	go func() {
-		state, err := runAutoCore(ctx, m.app, goal, mode, m.bridge.ask, func(ev orchestrator.Event) {
+		state, err := runAutoCore(ctx, m.app, goal, mode, inputFocus, m.bridge.ask, func(ev orchestrator.Event) {
 			m.bridge.send(tuiOrchEvent{Ev: ev})
 		})
 		m.bridge.send(tuiAutoDone{State: state, Err: err})

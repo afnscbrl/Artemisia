@@ -392,7 +392,7 @@ Flags:
 			return 1
 		}
 		defer h.Close()
-		if _, err := u.runAuto(context.Background(), h, goalText, false); err != nil {
+		if _, err := u.runAuto(context.Background(), h, goalText, false, false); err != nil {
 			fmt.Fprintln(os.Stderr, "artemisia:", err)
 			return 1
 		}

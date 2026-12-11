@@ -132,4 +132,5 @@ The upstream playbook also names Vespasian, Entropy, Escape DAST, FireTail, and 
 
 - [ ] every executed phase produced artifacts (requests, responses, diffs) in the work dir.
 - [ ] each access-control finding was confirmed with a second session or role.
+- [ ] every input you mapped ends with UpdateInputStatus: safe/not_attackable with a reason, or vulnerable with a finding.
 - [ ] nothing in the report relies on a tool or output you did not actually run.

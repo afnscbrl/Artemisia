@@ -304,7 +304,15 @@ func (u *ui) loop(ctx context.Context, h *app) error {
 				fmt.Fprintf(u.out, "show thinking: %v\n", u.showThinking)
 			case line == "/auto" || strings.HasPrefix(line, "/auto "):
 				goal := strings.TrimSpace(strings.TrimPrefix(line, "/auto"))
-				if _, err := u.runAuto(ctx, h, goal, true); err != nil {
+				if _, err := u.runAuto(ctx, h, goal, true, false); err != nil {
+					fmt.Fprintf(u.out, "\033[31m%v\033[0m\n", err)
+				}
+			case line == "/auto-input" || strings.HasPrefix(line, "/auto-input "):
+				goal := strings.TrimSpace(strings.TrimPrefix(line, "/auto-input"))
+				if goal == "" {
+					goal = "Map every direct and indirect input, trace each source-to-sink flow, and test only vulnerabilities reachable from those flows."
+				}
+				if _, err := u.runAuto(ctx, h, goal, true, true); err != nil {
 					fmt.Fprintf(u.out, "\033[31m%v\033[0m\n", err)
 				}
 			case line == "/policy":
@@ -361,6 +369,7 @@ Commands:
   /new               start a fresh session
   /findings          list findings recorded in this session
   /auto <goal>       run the planner/worker loop autonomously until done
+  /auto-input [goal] input-focused run: map/trace/test every direct and indirect input
   /policy            show the enforced guardrails (scope, sandbox, egress)
   /rsi               show RSI mode/scope/lessons (also: /rsi mode auto|inject|shadow|off, /rsi adopt <id>, /rsi retire <id>)
   /skills            list skills and blocked state
