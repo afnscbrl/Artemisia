@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/afnscbrl/Artemisia/orchestrator"
-	"github.com/afnscbrl/Norma/llm"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 )
@@ -354,7 +353,6 @@ func (m *tuiModel) resumeSession(id string) {
 	m.graphGoalCollapsed = false
 	m.graphCursor = 0
 	m.modal = nil
-	m.usage = llm.Usage{}
 	m.status = "ready"
 	m.cancel = nil
 	m.chatCancel = nil

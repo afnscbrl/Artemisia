@@ -164,6 +164,9 @@ type switchableProvider struct {
 	mu    sync.RWMutex
 	inner llm.Provider
 	label string
+
+	usageMu sync.Mutex
+	usage   llm.Usage
 }
 
 func newSwitchableProvider(inner llm.Provider, label string) *switchableProvider {
@@ -174,14 +177,50 @@ func (s *switchableProvider) Stream(ctx context.Context, req llm.CompletionReque
 	s.mu.RLock()
 	p := s.inner
 	s.mu.RUnlock()
-	return p.Stream(ctx, req)
+	return func(yield func(llm.StreamEvent, error) bool) {
+		var usage llm.Usage
+		defer func() { s.addUsage(usage) }()
+		for ev, err := range p.Stream(ctx, req) {
+			switch ev.Type {
+			case llm.SEMessageStart:
+				usage.Add(ev.Usage)
+			case llm.SEMessageDelta:
+				usage.MergeEcho(ev.Usage)
+			}
+			if !yield(ev, err) {
+				return
+			}
+		}
+	}
 }
 
 func (s *switchableProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	s.mu.RLock()
 	p := s.inner
 	s.mu.RUnlock()
-	return p.Complete(ctx, req)
+	msg, stop, usage, err := p.Complete(ctx, req)
+	s.addUsage(usage)
+	return msg, stop, usage, err
+}
+
+func (s *switchableProvider) addUsage(u llm.Usage) {
+	if u == (llm.Usage{}) {
+		return
+	}
+	s.usageMu.Lock()
+	s.usage.Add(u)
+	s.usageMu.Unlock()
+}
+
+// Usage returns the total provider usage observed by this process: the main
+// session, /chat turns, the planner and every worker.
+func (s *switchableProvider) Usage() llm.Usage {
+	if s == nil {
+		return llm.Usage{}
+	}
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	return s.usage
 }
 
 // Swap replaces the backing provider (safe for concurrent sessions).
@@ -253,6 +292,21 @@ func (h *app) SetProviderProfile(name string) error {
 	h.cfg.CodexAuth = trial.CodexAuth
 	h.cfg.CyberAccessProgram = trial.CyberAccessProgram
 	return nil
+}
+
+// TotalUsage returns the session-wide provider usage (main, chat, planner and
+// workers), falling back to the main session when no switchable provider exists.
+func (h *app) TotalUsage() llm.Usage {
+	if h == nil {
+		return llm.Usage{}
+	}
+	if h.swapper != nil {
+		return h.swapper.Usage()
+	}
+	if h.sess != nil {
+		return h.sess.Usage()
+	}
+	return llm.Usage{}
 }
 
 // ProviderProfileNames lists the switchable access profiles.

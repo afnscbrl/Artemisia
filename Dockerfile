@@ -6,7 +6,7 @@
 #     --build-arg EXTRA_PACKAGES="nmap sqlmap gobuster ffuf"
 #
 # Build arguments:
-#   VERSION                  version embedded in the binary (default: dev)
+#   VERSION                  version embedded in the binary (default: 1.0)
 #   GO_IMAGE                 Go builder image (default: golang:1.26.11-bookworm)
 #   RUNTIME_IMAGE            runtime base image (default: debian:13-slim)
 #   EXTRA_PACKAGES           extra Debian packages installed into the image
@@ -46,7 +46,7 @@ COPY oast ./oast
 COPY orchestrator ./orchestrator
 COPY rsi ./rsi
 
-ARG VERSION=dev
+ARG VERSION=1.0
 RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
       -o /out/artemisia ./cmd/artemisia
 

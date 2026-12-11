@@ -48,7 +48,9 @@ func (m *tuiModel) renderHeader() string {
 		state = spinner + " running"
 	}
 	left := stTitle.Render("ARTEMISIA") + stMuted.Render(" "+m.version)
-	right := stMuted.Render(fmt.Sprintf("%s · %s · %s", m.app.cfg.Model, state, shortID(m.app.sessionID)))
+	usage := m.totalUsage()
+	total := usage.InputTokens + usage.OutputTokens
+	right := stMuted.Render(fmt.Sprintf("%s · %s · %s · tokens %d", m.app.cfg.Model, state, shortID(m.app.sessionID), total))
 	return left + "  " + right
 }
 
@@ -94,6 +96,13 @@ func (m *tuiModel) renderInput() string {
 	return stMuted.Render("tab: next · 1-9/0: jump · ←/→: tabs · ↑/↓: scroll · q: quit · ctrl+c: quit")
 }
 
+func (m *tuiModel) totalUsage() llm.Usage {
+	if m == nil || m.app == nil {
+		return llm.Usage{}
+	}
+	return m.app.TotalUsage()
+}
+
 func (m *tuiModel) stateLabel() string {
 	if m.autoRunning {
 		return "autonomous"
@@ -112,8 +121,9 @@ func (m *tuiModel) renderStatus() string {
 		state = "running"
 	}
 	parts := []string{state}
-	if m.usage != (llm.Usage{}) {
-		parts = append(parts, fmt.Sprintf("tokens in=%d out=%d", m.usage.InputTokens, m.usage.OutputTokens))
+	usage := m.totalUsage()
+	if total := usage.InputTokens + usage.OutputTokens; total > 0 {
+		parts = append(parts, fmt.Sprintf("tokens %d", total))
 	}
 	if m.hasOrch {
 		parts = append(parts, fmt.Sprintf("round %d/%d", m.orch.Round, m.orch.MaxRounds))

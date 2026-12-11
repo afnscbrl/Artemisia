@@ -302,7 +302,6 @@ type tuiModel struct {
 
 	resolveCursor int
 
-	usage       llm.Usage
 	running     bool
 	autoRunning bool
 	status      string
@@ -435,9 +434,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A /chat side turn finished; the autonomous loop is untouched.
 			m.chatRunning = false
 			m.chatCancel = nil
-			if msg.Usage != (llm.Usage{}) {
-				m.usage = msg.Usage
-			}
 			if msg.Err != nil {
 				m.appendChat("system", "chat error: "+msg.Err.Error())
 			}
@@ -447,9 +443,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.running = false
 		m.cancel = nil
-		if msg.Usage != (llm.Usage{}) {
-			m.usage = msg.Usage
-		}
 		if msg.Err != nil {
 			m.appendChat("system", "error: "+msg.Err.Error())
 		}

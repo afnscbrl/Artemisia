@@ -146,3 +146,49 @@ func TestNoTemperatureProviderStripsField(t *testing.T) {
 		t.Fatalf("Stream forwarded temperature %v", *inner.streamTemp)
 	}
 }
+
+type usageProvider struct{}
+
+func (p *usageProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		events := []llm.StreamEvent{
+			{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 100, CacheReadTokens: 80}},
+			{Type: llm.SEMessageDelta, Usage: llm.Usage{InputTokens: 100, CacheReadTokens: 80, OutputTokens: 30}},
+			{Type: llm.SEMessageStop},
+		}
+		for _, ev := range events {
+			if !yield(ev, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (p *usageProvider) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return llm.Message{}, "end_turn", llm.Usage{InputTokens: 10, OutputTokens: 5}, nil
+}
+
+func TestSwitchableProviderTracksTotalUsage(t *testing.T) {
+	sp := newSwitchableProvider(&usageProvider{}, "usage")
+	for range sp.Stream(context.Background(), llm.CompletionRequest{}) {
+	}
+	if got := sp.Usage(); got.InputTokens != 100 || got.OutputTokens != 30 || got.CacheReadTokens != 80 {
+		t.Fatalf("stream usage = %+v", got)
+	}
+	if _, _, _, err := sp.Complete(context.Background(), llm.CompletionRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.Usage(); got.InputTokens != 110 || got.OutputTokens != 35 || got.CacheReadTokens != 80 {
+		t.Fatalf("combined usage = %+v", got)
+	}
+}
+
+func TestTUIHeaderShowsTotalTokens(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	h.swapper.addUsage(llm.Usage{InputTokens: 100, OutputTokens: 23, CacheReadTokens: 80})
+	header := m.renderHeader()
+	if !strings.Contains(header, "tokens 123") {
+		t.Fatalf("header missing total tokens: %q", header)
+	}
+}

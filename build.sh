@@ -7,7 +7,7 @@
 #   ./build.sh --release               Build and package all supported targets
 #
 # Environment variables:
-#   ARTEMISIA_BUILD_VERSION=vX.Y.Z     Version embedded in the binary (default: dev)
+#   ARTEMISIA_BUILD_VERSION=vX.Y.Z     Version embedded in the binary (default: 1.0)
 #   ARTEMISIA_OUTPUT=/path/to/artemisia  Explicit binary path in single-target mode
 #   ARTEMISIA_OUTPUT_DIR=dist          Directory for release builds (default: dist)
 set -euo pipefail
@@ -29,13 +29,13 @@ Options:
   --target OS/ARCH       Set a single target, e.g. windows/amd64
   --release              Build linux/amd64, linux/arm64, darwin/amd64,
                          darwin/arm64 and windows/amd64 under dist/
-  --version VERSION      Version to embed (default: env ARTEMISIA_BUILD_VERSION or "dev")
+  --version VERSION      Version to embed (default: env ARTEMISIA_BUILD_VERSION or "1.0")
   -o, --output PATH      Output path in single-target mode
   -h, --help             Show this help
 EOF
 }
 
-VERSION="${ARTEMISIA_BUILD_VERSION:-dev}"
+VERSION="${ARTEMISIA_BUILD_VERSION:-1.0}"
 OUTPUT="${ARTEMISIA_OUTPUT:-artemisia}"
 OUTPUT_DIR="${ARTEMISIA_OUTPUT_DIR:-dist}"
 TARGET="${ARTEMISIA_TARGET:-}"
