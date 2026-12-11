@@ -140,7 +140,7 @@ The same agent loop is observed through tabs:
 | **Graph** | goal → intents → findings/facts tree with a severity bar; `r`/`f` expand results/facts, `e` toggles both |
 | **Endpoints** | every mapped endpoint: method, asset, path, auth, params and source location |
 | **Inputs** | direct and indirect inputs; select one and press `Enter` to open its source-to-sink flow |
-| **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup |
+| **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup, `c` copies the full finding (all fields, not just the visible viewport) |
 | **Guardrails** | sandbox, noise, egress proxy/scope, writable/read roots (editable) |
 | **Skills** | loaded skills, blocked state, session usage and operator-added ephemeral skills; `↑/↓` select, `b` block/unblock selected, `B` block/unblock all, `a` add |
 | **MCP** | configured Model Context Protocol servers, load status and exposed tool counts; select and press `Enter`/`space` to enable/disable a loaded server for the session |

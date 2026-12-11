@@ -251,6 +251,7 @@ type modalState struct {
 	InputDetail *Input
 
 	FindingDetail *Finding
+	CopyStatus    string
 	modalScroll   int
 
 	Question       tool.Question
@@ -305,6 +306,7 @@ type tuiModel struct {
 	status      string
 	spinner     int
 	modal       *modalState
+	copyText    func(string) error
 
 	always      map[string]bool
 	autoApprove bool
@@ -338,6 +340,7 @@ func newTUIModel(h *app, bridge *tuiBridge, version, startupPrompt, startupGoal 
 		viewport:      vp,
 		agents:        map[string]*agentRow{},
 		always:        map[string]bool{},
+		copyText:      copyToClipboard,
 		status:        "idle",
 		startupPrompt: startupPrompt,
 		startupGoal:   startupGoal,
@@ -1001,6 +1004,21 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "esc", "enter", "q":
 			m.modal = nil
+		case "c":
+			if md.FindingDetail == nil {
+				break
+			}
+			text := findingDetailText(*md.FindingDetail)
+			copyFn := m.copyText
+			if copyFn == nil {
+				copyFn = copyToClipboard
+			}
+			if err := copyFn(text); err != nil {
+				md.CopyStatus = "copy failed: " + err.Error()
+			} else {
+				md.CopyStatus = fmt.Sprintf("copied %d bytes to clipboard", len(text))
+			}
+			m.appendActivity("finding: " + md.CopyStatus)
 		case "up", "k":
 			if md.modalScroll > 0 {
 				md.modalScroll--

@@ -357,3 +357,67 @@ func TestTUIAutoInputCommandShowsInputFocusModal(t *testing.T) {
 		t.Fatalf("default input-focused goal missing: %q", m.modal.Goal)
 	}
 }
+
+func TestTUIFindingDetailCopyHotkey(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	if _, err := h.findings.add(Finding{
+		ID:              "f-copy",
+		Title:           "Copyable finding",
+		Severity:        "critical",
+		Status:          "confirmed",
+		Confidence:      "high",
+		VulnClass:       "idor",
+		CWE:             "CWE-639",
+		ProofBasis:      "executed",
+		SecondRole:      true,
+		EvidenceRef:     "http/123.exchange.txt",
+		Asset:           "app.test",
+		Endpoint:        "/api/invoices/9",
+		File:            "internal/invoices.go",
+		Line:            42,
+		Description:     "Cross-tenant invoice read.",
+		Impact:          "Sensitive invoice disclosure.",
+		Evidence:        "user B received user A invoice",
+		CounterEvidence: "checked tenant scoping; not enforced on this route",
+		Request:         "GET /api/invoices/9",
+		Response:        "200 OK",
+		Remediation:     "Enforce tenant scope.",
+		Notes:           "confirmed with role B",
+		References:      []string{"https://example.test/idor"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.snapshot()
+	m.setTab(tabFindings)
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.modal == nil || m.modal.Kind != modalFindingDetail {
+		t.Fatalf("finding popup not opened: %+v", m.modal)
+	}
+	var copied string
+	m.copyText = func(text string) error {
+		copied = text
+		return nil
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	if m.modal == nil {
+		t.Fatal("copy closed the finding popup")
+	}
+	if m.modal.CopyStatus == "" || !strings.Contains(m.modal.CopyStatus, "copied") {
+		t.Fatalf("copy status missing: %+v", m.modal)
+	}
+	for _, want := range []string{
+		"Copyable finding", "CWE-639", "Proof basis: executed", "Second role: yes",
+		"Evidence reference: http/123.exchange.txt", "Description:", "Cross-tenant invoice read.",
+		"Impact:", "Evidence:", "Counterevidence:", "Request:", "Response:", "Remediation:",
+		"Status note:", "References:", "https://example.test/idor",
+	} {
+		if !strings.Contains(copied, want) {
+			t.Fatalf("copied finding missing %q:\n%s", want, copied)
+		}
+	}
+	view := m.View()
+	if !strings.Contains(view, "c: copy full finding") || !strings.Contains(view, "copied") {
+		t.Fatalf("popup footer/status missing copy hint:\n%s", view)
+	}
+}

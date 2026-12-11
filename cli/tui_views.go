@@ -580,7 +580,10 @@ func (m *tuiModel) renderModal() string {
 		b.WriteString("\n\n" + stMuted.Render("esc/enter: close"))
 	case modalFindingDetail:
 		b.WriteString(m.renderFindingDetail(md.FindingDetail, md.modalScroll, width))
-		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · esc/enter: close"))
+		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · c: copy full finding · esc/enter: close"))
+		if md.CopyStatus != "" {
+			b.WriteString("\n" + stMuted.Render(md.CopyStatus))
+		}
 	case modalConfirmAuto:
 		b.WriteString(wrapText(md.Body, width-8) + "\n\n")
 		fmt.Fprintf(&b, "%s %s\n\n", stMuted.Render("goal:"), truncate(md.Goal, width-12))
@@ -618,56 +621,68 @@ func (m *tuiModel) renderFindingDetail(f *Finding, scroll, width int) string {
 	return out
 }
 
-func findingDetailLines(f Finding, width int) []string {
-	var lines []string
-	add := func(s string) {
-		if strings.TrimSpace(s) == "" {
+// findingDetailText renders the full finding for the detail popup and for the
+// "c" clipboard hotkey. It is deliberately independent of the viewport: copying
+// must not depend on which lines are currently visible.
+func findingDetailText(f Finding) string {
+	var b strings.Builder
+	title := fmt.Sprintf("[%s] %s", strings.ToUpper(orDefault(f.Severity, "info")), orDefault(f.Title, "Untitled finding"))
+	b.WriteString(title + "\n\n")
+	fmt.Fprintf(&b, "ID: %s · Status: %s · Confidence: %s\n", f.ID, orDefault(f.Status, "confirmed"), orDefault(f.Confidence, "medium"))
+	fmt.Fprintf(&b, "Class: %s · CWE: %s\n", orNone(f.VulnClass), orNone(f.CWE))
+	if f.ProofBasis != "" {
+		fmt.Fprintf(&b, "Proof basis: %s\n", f.ProofBasis)
+	}
+	if f.SecondRole {
+		b.WriteString("Second role: yes\n")
+	}
+	if f.EvidenceRef != "" {
+		fmt.Fprintf(&b, "Evidence reference: %s\n", f.EvidenceRef)
+	}
+	if f.IntentID != "" {
+		fmt.Fprintf(&b, "Intent: %s\n", f.IntentID)
+	}
+	fmt.Fprintf(&b, "Location: %s\n", findingLocation(f))
+	if f.Asset != "" || f.Endpoint != "" {
+		fmt.Fprintf(&b, "Asset: %s · Endpoint: %s\n", orNone(f.Asset), orNone(f.Endpoint))
+	}
+	fmt.Fprintf(&b, "Created: %s · Updated: %s\n", orNone(f.CreatedAt), orNone(f.UpdatedAt))
+
+	section := func(title, body string) {
+		body = strings.TrimSpace(body)
+		if body == "" {
 			return
 		}
-		lines = append(lines, strings.Split(wrapText(s, width), "\n")...)
+		fmt.Fprintf(&b, "\n%s:\n%s\n", title, body)
 	}
-	title := fmt.Sprintf("[%s] %s", strings.ToUpper(orDefault(f.Severity, "info")), orDefault(f.Title, "Untitled finding"))
-	lines = append(lines, strings.Split(wrapText(title, width), "\n")...)
-	add(fmt.Sprintf("ID: %s · Status: %s · Confidence: %s", f.ID, orDefault(f.Status, "confirmed"), orDefault(f.Confidence, "medium")))
-	add(fmt.Sprintf("Class: %s · CWE: %s", orNone(f.VulnClass), orNone(f.CWE)))
-	if f.IntentID != "" {
-		add("Intent: " + f.IntentID)
-	}
-	add(fmt.Sprintf("Location: %s", findingLocation(f)))
-	if f.Asset != "" || f.Endpoint != "" {
-		add(fmt.Sprintf("Asset: %s · Endpoint: %s", orNone(f.Asset), orNone(f.Endpoint)))
-	}
-	add(fmt.Sprintf("Created: %s · Updated: %s", orNone(f.CreatedAt), orNone(f.UpdatedAt)))
-	if s := strings.TrimSpace(f.Description); s != "" {
-		add("\nDescription:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Impact); s != "" {
-		add("\nImpact:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Evidence); s != "" {
-		add("\nEvidence:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Request); s != "" {
-		add("\nRequest:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Response); s != "" {
-		add("\nResponse:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Remediation); s != "" {
-		add("\nRemediation:\n" + s)
-	}
-	if s := strings.TrimSpace(f.Notes); s != "" {
-		add("\nStatus note:\n" + s)
-	}
+	section("Description", f.Description)
+	section("Impact", f.Impact)
+	section("Evidence", f.Evidence)
+	section("Counterevidence", f.CounterEvidence)
+	section("Request", f.Request)
+	section("Response", f.Response)
+	section("Remediation", f.Remediation)
+	section("Status note", f.Notes)
 	if len(f.References) > 0 {
-		var refs strings.Builder
-		refs.WriteString("\nReferences:\n")
+		b.WriteString("\nReferences:\n")
 		for _, ref := range f.References {
-			if strings.TrimSpace(ref) != "" {
-				fmt.Fprintf(&refs, "- %s\n", ref)
+			if ref = strings.TrimSpace(ref); ref != "" {
+				fmt.Fprintf(&b, "- %s\n", ref)
 			}
 		}
-		add(refs.String())
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func findingDetailLines(f Finding, width int) []string {
+	text := findingDetailText(f)
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, strings.Split(wrapText(line, width), "\n")...)
 	}
 	return lines
 }
