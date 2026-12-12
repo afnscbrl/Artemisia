@@ -134,8 +134,9 @@ func (m *tuiModel) renderStatus() string {
 
 func (m *tuiModel) renderChat() string {
 	width := maxInt(20, m.viewport.Width-4)
+	var b strings.Builder
 	if len(m.chat) == 0 {
-		return strings.Join([]string{
+		b.WriteString(strings.Join([]string{
 			stHeading.Render("ARTEMISIA harness"),
 			stMuted.Render("Authorized web/mobile AppSec · source-first · guardrailed"),
 			"",
@@ -143,45 +144,88 @@ func (m *tuiModel) renderChat() string {
 			stMuted.Render("/auto <goal> starts the planner/worker loop."),
 			stMuted.Render("/findings, /rsi, /policy switch tabs."),
 			stMuted.Render("Tab cycles tabs · pgup/pgdn scrolls · esc cancels · ctrl+c quits."),
-		}, "\n")
-	}
-	var b strings.Builder
-	for _, line := range m.chat {
-		text := wrapText(line.Text, width)
-		chat := line.Source == "chat"
-		tag := ""
-		if chat {
-			tag = stChatTag.Render("[chat] ")
-		}
-		inner := maxInt(10, width-4-len("[chat] "))
-		switch line.Role {
-		case "user":
-			who := stUser.Render("▌ you")
+		}, "\n"))
+	} else {
+		for _, line := range m.chat {
+			text := wrapText(line.Text, width)
+			chat := line.Source == "chat"
+			tag := ""
 			if chat {
-				who = stChat.Render("▌ you · /chat")
+				tag = stChatTag.Render("[chat] ")
 			}
-			fmt.Fprintf(&b, "%s\n%s\n\n", who, text)
-		case "assistant":
-			who := stAssistant.Render("▌ artemisia")
-			if chat {
-				who = stChat.Render("▌ chat")
+			inner := maxInt(10, width-4-len("[chat] "))
+			switch line.Role {
+			case "user":
+				who := stUser.Render("▌ you")
+				if chat {
+					who = stChat.Render("▌ you · /chat")
+				}
+				fmt.Fprintf(&b, "%s\n%s\n\n", who, text)
+			case "assistant":
+				who := stAssistant.Render("▌ artemisia")
+				if chat {
+					who = stChat.Render("▌ chat")
+				}
+				fmt.Fprintf(&b, "%s\n%s\n\n", who, text)
+			case "tool":
+				fmt.Fprintf(&b, "%s\n", stTool.Render("  · ")+tag+stTool.Render(wrapText(text, inner)))
+			case "result":
+				if strings.HasPrefix(text, "error") {
+					fmt.Fprintf(&b, "%s%s%s\n", stError.Render("  ↳ "), tag, stError.Render(wrapText(text, inner)))
+				} else {
+					fmt.Fprintf(&b, "%s%s%s\n", stMuted.Render("  ↳ "), tag, stMuted.Render(wrapText(text, inner)))
+				}
+			case "thinking":
+				fmt.Fprintf(&b, "%s\n", stMuted.Render("  ~ ")+tag+stMuted.Render(wrapText(text, inner)))
+			default:
+				fmt.Fprintf(&b, "%s\n", stMuted.Render("  » ")+tag+stMuted.Render(wrapText(text, inner)))
 			}
-			fmt.Fprintf(&b, "%s\n%s\n\n", who, text)
-		case "tool":
-			fmt.Fprintf(&b, "%s\n", stTool.Render("  · ")+tag+stTool.Render(wrapText(text, inner)))
-		case "result":
-			if strings.HasPrefix(text, "error") {
-				fmt.Fprintf(&b, "%s%s%s\n", stError.Render("  ↳ "), tag, stError.Render(wrapText(text, inner)))
-			} else {
-				fmt.Fprintf(&b, "%s%s%s\n", stMuted.Render("  ↳ "), tag, stMuted.Render(wrapText(text, inner)))
-			}
-		case "thinking":
-			fmt.Fprintf(&b, "%s\n", stMuted.Render("  ~ ")+tag+stMuted.Render(wrapText(text, inner)))
-		default:
-			fmt.Fprintf(&b, "%s\n", stMuted.Render("  » ")+tag+stMuted.Render(wrapText(text, inner)))
 		}
 	}
+	// The chat gauge rides at the end of the content so it stays visible: the
+	// Chat viewport auto-scrolls to the bottom. It only ever reflects the main
+	// conversation session, never the planner (whose gauge lives in Graph).
+	b.WriteString("\n" + m.chatContextBar() + "\n")
 	return b.String()
+}
+
+func (m *tuiModel) chatContextBar() string {
+	limit := 0
+	if m.app != nil {
+		limit = m.app.cfg.ContextWindow
+	}
+	return contextWindowBar("chat", m.chatContext, limit)
+}
+
+// contextWindowBar renders a compact occupancy gauge for one context window.
+// Callers pass the usage of exactly one consumer so gauges are never mixed.
+func contextWindowBar(label string, used, limit int) string {
+	if limit <= 0 {
+		limit = 200000
+	}
+	if used < 0 {
+		used = 0
+	}
+	pct := float64(used) / float64(limit)
+	if pct > 1 {
+		pct = 1
+	}
+	const width = 24
+	filled := int(pct*float64(width) + 0.5)
+	if filled > width {
+		filled = width
+	}
+	style := stOK
+	switch {
+	case pct >= 0.85:
+		style = stCritical
+	case pct >= 0.6:
+		style = stWarn
+	}
+	bar := style.Render(strings.Repeat("━", filled)) + stMuted.Render(strings.Repeat("─", width-filled))
+	detail := fmt.Sprintf("%d%% · %d / %d tokens", int(pct*100+0.5), used, limit)
+	return fmt.Sprintf("%s %s %s",
+		stHeading.Render("Context window · "+label), bar, stMuted.Render("["+detail+"]"))
 }
 
 func (m *tuiModel) renderAgents() string {
@@ -236,6 +280,13 @@ func (m *tuiModel) renderGraph() string {
 	var b strings.Builder
 	b.WriteString(stHeading.Render("Coverage / Graph") + "\n")
 	b.WriteString(severityBar(m.findings) + "\n")
+	if m.hasOrch || m.autoRunning {
+		limit := 0
+		if m.app != nil {
+			limit = m.app.cfg.ContextWindow
+		}
+		b.WriteString(contextWindowBar("planner", m.orch.PlannerContextTokens, limit) + "\n")
+	}
 	if m.hasOrch {
 		if m.graphGoalCollapsed {
 			hint := "g: expand intents"

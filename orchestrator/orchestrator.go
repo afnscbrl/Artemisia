@@ -53,13 +53,17 @@ type State struct {
 	// MaxTotalIntents is the run's intent budget. It starts at the estimate and
 	// may be extended (up to Options.MaxTotalIntentsHard) while the planner still
 	// proposes work.
-	MaxTotalIntents int       `json:"max_total_intents,omitempty"`
-	InputFocus      bool      `json:"input_focus,omitempty"`
-	NextTurn        int       `json:"next_turn"`
-	Intents         []Intent  `json:"intents"`
-	Facts           []string  `json:"facts,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	MaxTotalIntents int `json:"max_total_intents,omitempty"`
+	// PlannerContextTokens is the token footprint (input + output) of the last
+	// planner request. It is tracked separately from the main chat session so the
+	// Graph tab can show the planner's own context-window usage.
+	PlannerContextTokens int       `json:"planner_context_tokens,omitempty"`
+	InputFocus           bool      `json:"input_focus,omitempty"`
+	NextTurn             int       `json:"next_turn"`
+	Intents              []Intent  `json:"intents"`
+	Facts                []string  `json:"facts,omitempty"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // Event is a progress notification for the CLI.
@@ -251,6 +255,10 @@ type Orchestrator struct {
 	lastReadFiles     int
 	lastFlowInputs    int
 	lastTriagedInputs int
+
+	// plannerContext is the token footprint of the latest planner request; the
+	// TUI reads it live for the Graph tab's context-window bar.
+	plannerContext atomic.Int64
 }
 
 // Pause asks the run to stop at the next cancellation point. The caller must
@@ -982,10 +990,11 @@ func (o *Orchestrator) plan(ctx context.Context) (planResponse, error) {
 			MaxTokens:   maxTok,
 			Temperature: &temp,
 		}
-		msg, stop, _, err := o.opts.Provider.Complete(ctx, req)
+		msg, stop, usage, err := o.opts.Provider.Complete(ctx, req)
 		if err != nil {
 			return planResponse{}, err
 		}
+		o.recordPlannerContext(usage)
 		text := strings.TrimSpace(msg.Text())
 		resp, perr := parsePlan(text)
 		if perr == nil {
@@ -1011,6 +1020,31 @@ func (o *Orchestrator) plan(ctx context.Context) (planResponse, error) {
 		}
 	}
 	return planResponse{}, fmt.Errorf("invalid planner JSON: %w (empty/truncated replies can mean the model spent its output budget on reasoning; raise the planner max tokens)", lastErr)
+}
+
+// recordPlannerContext stores the token footprint of one planner request and
+// persists it in the run state so the Graph tab can show the planner's own
+// context-window usage (never mixed with the main chat session).
+func (o *Orchestrator) recordPlannerContext(u llm.Usage) {
+	used := u.InputTokens + u.OutputTokens
+	if used <= 0 {
+		return
+	}
+	o.plannerContext.Store(int64(used))
+	o.mu.Lock()
+	o.state.PlannerContextTokens = used
+	_ = o.saveLocked()
+	o.mu.Unlock()
+	o.emit(Event{Kind: "planner_context", Message: fmt.Sprintf("%d tokens", used)})
+}
+
+// PlannerContextTokens returns the token footprint (input + output) of the last
+// planner request, or 0 if the planner has not run yet.
+func (o *Orchestrator) PlannerContextTokens() int {
+	if o == nil {
+		return 0
+	}
+	return int(o.plannerContext.Load())
 }
 
 func parsePlan(text string) (planResponse, error) {

@@ -94,6 +94,18 @@ func (h *app) SetContext(s string) error {
 	return os.WriteFile(path, []byte(s), 0o600)
 }
 
+// ChatContextTokens estimates the main chat's current context footprint from its
+// API-visible messages (the post-compaction view). It excludes the system prompt
+// and tool schemas, so it is only a fallback: after the first model turn the TUI
+// replaces it with the provider-reported usage. The planner and worker sessions
+// are deliberately not included.
+func (h *app) ChatContextTokens() int {
+	if h == nil || h.sess == nil {
+		return 0
+	}
+	return compaction.EstimateTokens(llm.MessagesForAPI(h.sess.Messages())) * 4 / 3
+}
+
 // AutoWorkers returns the configured concurrent-worker limit.
 func (h *app) AutoWorkers() int {
 	if h == nil {

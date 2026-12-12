@@ -309,6 +309,13 @@ type tuiModel struct {
 	modal       *modalState
 	copyText    func(string) error
 
+	// Context-window gauges. The manual chat session and the autonomous planner
+	// are tracked independently so the two windows are never mixed: chatContext
+	// comes from the main session's usage deltas, while the planner's gauge is
+	// read from the orchestration state (PlannerContextTokens).
+	chatContext   int
+	chatUsagePrev llm.Usage
+
 	always      map[string]bool
 	autoApprove bool
 	cancel      context.CancelFunc
@@ -345,6 +352,13 @@ func newTUIModel(h *app, bridge *tuiBridge, version, startupPrompt, startupGoal 
 		status:        "idle",
 		startupPrompt: startupPrompt,
 		startupGoal:   startupGoal,
+	}
+	if h != nil && h.sess != nil {
+		// Resumed sessions restore cumulative usage; seed the baseline so the
+		// first KindUsage delta is per-turn, and show an initial estimate until
+		// the provider reports the real prompt size.
+		m.chatUsagePrev = h.sess.Usage()
+		m.chatContext = h.ChatContextTokens()
 	}
 	m.planner = agentRow{ID: "planner", Status: "idle"}
 	m.resize()
@@ -1489,8 +1503,38 @@ func (m *tuiModel) handleAgentEvent(msg tuiAgentEvent) {
 		if strings.TrimSpace(ev.Text) != "" {
 			m.appendChatSrc("system", src, "… "+strings.TrimSpace(ev.Text))
 		}
+	case harness.KindUsage:
+		if ev.Usage != nil {
+			m.observeChatUsage(*ev.Usage)
+		}
 	case harness.KindResult:
 		m.streaming = false
+	}
+}
+
+// observeChatUsage updates the manual-chat context gauge from the harness's
+// cumulative usage after a model turn. Only the delta over the previous event is
+// used, matching Norma's own compaction gate (input + output of the last turn),
+// and it feeds the Chat tab bar exclusively — planner usage is tracked elsewhere.
+func (m *tuiModel) observeChatUsage(total llm.Usage) {
+	if total == m.chatUsagePrev {
+		return
+	}
+	delta := llm.Usage{
+		InputTokens:      total.InputTokens - m.chatUsagePrev.InputTokens,
+		OutputTokens:     total.OutputTokens - m.chatUsagePrev.OutputTokens,
+		CacheReadTokens:  total.CacheReadTokens - m.chatUsagePrev.CacheReadTokens,
+		CacheWriteTokens: total.CacheWriteTokens - m.chatUsagePrev.CacheWriteTokens,
+	}
+	if delta.InputTokens < 0 {
+		delta.InputTokens = 0
+	}
+	if delta.OutputTokens < 0 {
+		delta.OutputTokens = 0
+	}
+	m.chatUsagePrev = total
+	if used := delta.InputTokens + delta.OutputTokens; used > 0 {
+		m.chatContext = used
 	}
 }
 
