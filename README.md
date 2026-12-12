@@ -340,10 +340,21 @@ Every session writes:
 
 ```
 ~/.artemisia/sessions/<id>.jsonl          # conversation transcript (resumable)
+~/.artemisia/sessions/<id>/target.json    # target tree/scope bound to the session
 ~/.artemisia/sessions/<id>/findings.jsonl # verified findings
 ~/.artemisia/sessions/<id>/http/          # captured HTTP exchanges
 ~/.artemisia/sessions/<id>/tool-output/   # spilled oversized tool output
 ```
+
+A session is bound to one target tree. When a session id is opened against a
+different `--dir`, the previous engagement state (`context.md`, `inputs.jsonl`,
+`endpoints.jsonl`, `coverage.jsonl`, `orchestration.json`) is moved to
+`<session>/archive/<timestamp>/` before anything is loaded, so the planner and
+workers never see another project's intents, context or surface inventory.
+Autonomous runs are only resumed when the workdir and scope match the persisted
+state; `--rsi-scope` remains the control for cross-project lesson sharing.
+Findings and reports are preserved (they are session evidence, not prompt
+input).
 
 ### Per-finding Markdown reports
 
@@ -352,7 +363,12 @@ where the vulnerability was found (`file` + `line`) and **evidence**. The tool
 enforces the finding gates: an executed proof needs request/response or an
 `evidence_ref`, a static proof needs a stated impact, and a confirmed
 access-control finding (IDOR/BOLA/BFLA/authz) needs `second_role=true`. A
-scanner hit, crash or string match is recorded as a candidate, not a finding. As soon as the finding is
+scanner hit, crash or string match is recorded as a candidate, not a finding.
+Every finding also carries a **proof of concept** whenever one can be produced:
+pass an explicit `poc` for non-HTTP reproductions, otherwise the tool derives a
+replayable `curl` command from the recorded `request` (or from the saved
+exchange behind `evidence_ref`). Static-only findings with no HTTP proof omit
+the PoC. As soon as the finding is
 created, a Markdown report is written to the findings directory (default
 `<working dir>/artemisia/findings/`, override with `--findings-dir`). The
 `<working dir>/artemisia/` folder is created automatically and contains a
@@ -370,8 +386,8 @@ the target tree is never modified.
 ```
 
 The report contains the severity/status/CWE metadata, the `file:line` location,
-description, impact, evidence, captured request/response, remediation,
-references, and a retest table.
+description, impact, evidence, proof of concept (when derivable), captured
+request/response, remediation, references, and a retest table.
 
 ## Source-first by default
 

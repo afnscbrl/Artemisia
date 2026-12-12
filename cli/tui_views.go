@@ -721,6 +721,7 @@ func findingDetailText(f Finding) string {
 	section("Impact", f.Impact)
 	section("Evidence", f.Evidence)
 	section("Counterevidence", f.CounterEvidence)
+	section("Proof of Concept", derivePoC(f))
 	section("Request", f.Request)
 	section("Response", f.Response)
 	section("Remediation", f.Remediation)

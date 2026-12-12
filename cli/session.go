@@ -56,6 +56,10 @@ type app struct {
 	context     string
 	contextPath string
 
+	// targetReset is set when this session was opened against a different
+	// working directory and its previous engagement state was archived.
+	targetReset *sessionTargetReset
+
 	orchMu       sync.Mutex
 	activeOrch   *orchestrator.Orchestrator
 	pausePending bool
@@ -298,6 +302,13 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		prov = sp
 	}
 	sessionDir := filepath.Join(cfg.SessionsDir, sessionID)
+	// A reused session id must not leak the previous project's planner state,
+	// context or surface inventory. Reconcile the target tree before any store
+	// is constructed or context.md is read.
+	targetReset, err := reconcileSessionTarget(sessionDir, cfg.WorkingDir, engagementScope(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("session target: %w", err)
+	}
 	reportDir := strings.TrimSpace(cfg.FindingsDir)
 	if reportDir == "" {
 		// Keep harness artifacts inside <working dir>/artemisia/ so the target
@@ -495,6 +506,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, roles: roles, oast: oastSrv, rsi: rt, policy: policy, proxy: proxy,
 		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
 		context: ctxText, contextPath: contextPath,
+		targetReset: targetReset,
 		autoWorkers: normalizedWorkers(cfg.AutoWorkers),
 	}, nil
 }

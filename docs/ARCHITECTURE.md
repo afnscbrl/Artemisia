@@ -66,17 +66,21 @@ Artemisia is the AppSec domain layer on top of it.
 
 `newHarness` resolves the provider and calls `newHarnessWithProvider`, which:
 
-1. Creates the per-session stores (findings, surface, RSI) and resolves paths.
-2. Detects the sandbox (`guardrails.DetectSandbox`).
-3. Builds a `guardrails.Policy` and starts the local egress proxy
+1. Reconciles the session target (`target.json`): if the session id was last
+   used with another working directory, the previous engagement state
+   (`context.md`, surface, coverage, orchestration) is archived before any store
+   is built or context is loaded.
+2. Creates the per-session stores (findings, surface, RSI) and resolves paths.
+3. Detects the sandbox (`guardrails.DetectSandbox`).
+4. Builds a `guardrails.Policy` and starts the local egress proxy
    (`guardrails.StartProxy`); the proxy URL is injected into tools and the
    child environment.
-4. Builds the toolset: `tool.DefaultTools()` plus `HttpRequest`, the finding
+5. Builds the toolset: `tool.DefaultTools()` plus `HttpRequest`, the finding
    tools, `RecordEndpoint`/`RecordInput` listing tools, `WebFetch`, optional
    `WebSearch`, and MCP tools.
-5. Wraps the file/shell tools with `guardrails.Wrap` (Bash → `bashGuard`,
+6. Wraps the file/shell tools with `guardrails.Wrap` (Bash → `bashGuard`,
    Read/Write/Edit/Glob/Grep → `pathGuard`).
-6. Creates the `agentcore.Session` with the AppSec system prompt, the runtime
+7. Creates the `agentcore.Session` with the AppSec system prompt, the runtime
    environment block, and the source-first directive.
 
 ## 4. Tool layer
@@ -86,7 +90,7 @@ Custom tools added by the harness:
 | Tool | Purpose | Guarded by |
 | --- | --- | --- |
 | `HttpRequest` | Precise HTTP(S) tests; saves the full exchange. | `Policy.CheckURL` before send and on every redirect; routes through the egress proxy. |
-| `RecordFinding` / `UpdateFindingStatus` / `RetestFinding` / `ListFindings` | Findings store + per-finding Markdown report. | Local artifacts only (`Permissions` allow; read-only safe). |
+| `RecordFinding` / `UpdateFindingStatus` / `RetestFinding` / `ListFindings` | Findings store + per-finding Markdown report; stores an explicit or auto-derived `curl` PoC when HTTP proof exists. | Local artifacts only (`Permissions` allow; read-only safe). |
 | `RecordEndpoint` / `RecordInput` / `UpdateInputStatus` / `ListEndpoints` / `ListInputs` | Surface map, source-to-sink flows and input dispositions (`safe`, `not_attackable`, `vulnerable`) for `/auto-input`. | Local artifacts only. |
 | `RecordContext` | Fills/augments the Context tab (never overwrites operator text). | Local artifact only. |
 | `ManageSession` | Named roles with headers, variables and cookie jars; set/delete/list/var/clear cookies. | Local artifact; secrets never echoed. |

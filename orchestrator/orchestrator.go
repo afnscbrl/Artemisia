@@ -43,9 +43,13 @@ type Intent struct {
 
 // State is the durable orchestration record for one goal.
 type State struct {
-	RunID     string `json:"run_id"`
-	Goal      string `json:"goal"`
-	Scope     string `json:"scope,omitempty"`
+	RunID string `json:"run_id"`
+	Goal  string `json:"goal"`
+	Scope string `json:"scope,omitempty"`
+	// WorkDir is the target tree this run belongs to. Resume is refused when it
+	// differs from the current engagement, so stale intents from another project
+	// are never re-dispatched to workers.
+	WorkDir   string `json:"work_dir,omitempty"`
 	Status    string `json:"status"` // running|done|blocked|failed
 	Reason    string `json:"reason,omitempty"`
 	Round     int    `json:"round"`
@@ -294,7 +298,8 @@ func New(opts Options) (*Orchestrator, error) {
 	o := &Orchestrator{opts: opts, workerWake: make(chan struct{}, 1)}
 	o.workerLimit.Store(int32(opts.MaxWorkers))
 	if opts.Resume {
-		if st, err := loadState(o.statePath()); err == nil && st != nil && st.Goal == opts.Goal && (st.Status == StatusRunning || st.Status == StatusBlocked || st.Status == StatusPaused) {
+		if st, err := loadState(o.statePath()); err == nil && st != nil && st.Goal == opts.Goal && sameTarget(st, opts) && (st.Status == StatusRunning || st.Status == StatusBlocked || st.Status == StatusPaused) {
+			legacyTarget := strings.TrimSpace(st.WorkDir) == ""
 			if st.InputFocus {
 				o.opts.InputFocus = true
 			}
@@ -305,8 +310,17 @@ func New(opts Options) (*Orchestrator, error) {
 				}
 			}
 			o.state = st
+			if legacyTarget {
+				// States written before target tracking keep resuming, but gain
+				// the current target so the next resume is checked properly.
+				o.state.WorkDir, _ = CanonicalTarget(opts.WorkDir, "")
+			}
+			needsSave := legacyTarget
 			if opts.InputFocus && !o.state.InputFocus {
 				o.state.InputFocus = true
+				needsSave = true
+			}
+			if needsSave {
 				_ = o.saveLocked()
 			}
 			o.opts.MaxRounds = st.MaxRounds
@@ -320,10 +334,12 @@ func New(opts Options) (*Orchestrator, error) {
 	}
 	resolveBudgetCaps(&o.opts, opts.MaxRounds, opts.MaxTotalIntents)
 	now := time.Now().UTC()
+	workDir, _ := CanonicalTarget(opts.WorkDir, "")
 	o.state = &State{
 		RunID:           opts.RunID,
 		Goal:            opts.Goal,
 		Scope:           opts.Scope,
+		WorkDir:         workDir,
 		Status:          StatusRunning,
 		MaxRounds:       opts.MaxRounds,
 		MaxTotalIntents: opts.MaxTotalIntents,

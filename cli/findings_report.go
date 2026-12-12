@@ -149,6 +149,9 @@ func renderFindingReport(f Finding, retests []Retest) string {
 	textSection(&b, "Impact", f.Impact)
 	textSection(&b, "Evidence", f.Evidence)
 	textSection(&b, "Counterevidence", f.CounterEvidence)
+	if poc := derivePoC(f); poc != "" {
+		codeSection(&b, "Proof of Concept", "bash", poc)
+	}
 	codeSection(&b, "Request", "http", f.Request)
 	codeSection(&b, "Response", "http", f.Response)
 	textSection(&b, "Remediation", f.Remediation)

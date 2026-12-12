@@ -43,6 +43,7 @@ type Finding struct {
 	CounterEvidence string   `json:"counterevidence,omitempty"`
 	Request         string   `json:"request,omitempty"`
 	Response        string   `json:"response,omitempty"`
+	PoC             string   `json:"poc,omitempty"`
 	Remediation     string   `json:"remediation,omitempty"`
 	References      []string `json:"references,omitempty"`
 }
@@ -95,6 +96,10 @@ func (f *findingStore) add(rec Finding) (Finding, error) {
 					strings.EqualFold(strings.TrimSpace(prev.VulnClass), strings.TrimSpace(rec.VulnClass)) {
 					rec.ID = prev.ID
 					rec.CreatedAt = prev.CreatedAt
+					if strings.TrimSpace(rec.PoC) == "" {
+						// A re-recording must not drop a PoC proven earlier.
+						rec.PoC = prev.PoC
+					}
 					break
 				}
 			}
@@ -114,6 +119,13 @@ func (f *findingStore) add(rec Finding) (Finding, error) {
 	}
 	if strings.TrimSpace(rec.Status) == "" {
 		rec.Status = "confirmed"
+	}
+	// Every finding carries a proof of concept whenever one can be produced: the
+	// operator/model-provided PoC wins, otherwise a replayable curl command is
+	// derived from the raw request or the exchange behind evidence_ref. Findings
+	// with no HTTP proof keep the field empty and the report omits the section.
+	if strings.TrimSpace(rec.PoC) == "" {
+		rec.PoC = derivePoC(rec)
 	}
 	if err := f.appendJSONL(f.path, rec); err != nil {
 		return Finding{}, err
@@ -388,8 +400,8 @@ func newWorkerRecordFindingTool(store *findingStore, rt *rsiRuntime, intentID st
 func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID string, worker bool) tool.CoreTool {
 	return tool.Build(tool.Spec{
 		Name:        "RecordFinding",
-		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory (default: <working dir>/artemisia/findings). Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence that proves it. The tool enforces the finding quality gates: evidence is mandatory, an executed proof needs replayable request/response (or an evidence reference), and a confirmed access-control finding needs a second role/session.",
-		Prompt:      "Provide a short title, severity (info|low|medium|high|critical), confidence (low|medium|high), the affected asset/endpoint, the source file and line that contain the vulnerability, description, impact, evidence, proof_basis (executed|static), and request/response (or evidence_ref). For access-control classes (IDOR/BOLA/BFLA/authz), set second_role=true only after a second account or role proves the boundary; otherwise record the finding as status=false_positive/pending or lower confidence. Add counterevidence for any check that could invalidate the finding. Status defaults to confirmed; use false_positive/duplicate/ignored/risk_accepted when the issue did not hold. Severity should reflect demonstrated impact, not speculation. The report is regenerated automatically when the finding is revalidated with RetestFinding or UpdateFindingStatus.",
+		Description: "Records one security finding as a JSONL record in the current session and writes a per-finding Markdown report under the findings directory (default: <working dir>/artemisia/findings). Use this for every confirmed issue; include the source file and line where the vulnerability was found plus the evidence that proves it. The tool enforces the finding quality gates: evidence is mandatory, an executed proof needs replayable request/response (or an evidence reference), and a confirmed access-control finding needs a second role/session. A proof of concept is stored with the finding: pass poc for an explicit reproduction, or the tool auto-derives a replayable curl command from the request (or the saved exchange behind evidence_ref) whenever the proof is HTTP.",
+		Prompt:      "Provide a short title, severity (info|low|medium|high|critical), confidence (low|medium|high), the affected asset/endpoint, the source file and line that contain the vulnerability, description, impact, evidence, proof_basis (executed|static), and request/response (or evidence_ref). Provide poc when the reproduction is not a plain HTTP request; otherwise leave it empty and a curl command is derived automatically from request or evidence_ref. For access-control classes (IDOR/BOLA/BFLA/authz), set second_role=true only after a second account or role proves the boundary; otherwise record the finding as status=false_positive/pending or lower confidence. Add counterevidence for any check that could invalidate the finding. Status defaults to confirmed; use false_positive/duplicate/ignored/risk_accepted when the issue did not hold. Severity should reflect demonstrated impact, not speculation. The report is regenerated automatically when the finding is revalidated with RetestFinding or UpdateFindingStatus.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -412,6 +424,7 @@ func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID strin
 				"counterevidence": map[string]any{"type": "string", "description": "Checks that could invalidate the finding and their result (denied by server, same-tenant response, sanitizer applies, etc.)."},
 				"request":         map[string]any{"type": "string"},
 				"response":        map[string]any{"type": "string"},
+				"poc":             map[string]any{"type": "string", "description": "Optional explicit proof of concept (script, payload or command). Leave empty to auto-derive a replayable curl command from request/evidence_ref when possible."},
 				"remediation":     map[string]any{"type": "string"},
 				"references":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			},
@@ -459,6 +472,9 @@ func newRecordFindingToolFor(store *findingStore, rt *rsiRuntime, intentID strin
 				}
 			}
 			msg := fmt.Sprintf("Recorded %s finding %q (status=%s, id=%s). Store: %s", stored.Severity, stored.Title, stored.Status, stored.ID, store.path)
+			if strings.TrimSpace(stored.PoC) != "" {
+				msg += ". PoC stored with the finding"
+			}
 			if report := store.reportPathFor(stored); report != "" {
 				msg += ". Report: " + report
 			}

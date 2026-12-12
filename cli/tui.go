@@ -360,6 +360,13 @@ func newTUIModel(h *app, bridge *tuiBridge, version, startupPrompt, startupGoal 
 		m.chatUsagePrev = h.sess.Usage()
 		m.chatContext = h.ChatContextTokens()
 	}
+	if h != nil && h.targetReset != nil {
+		note := "session target changed: previous engagement state (context, surface map and planner state) was archived"
+		if h.targetReset.Archive != "" {
+			note += " at " + h.targetReset.Archive
+		}
+		m.chat = append(m.chat, chatLine{Role: "system", Text: note})
+	}
 	m.planner = agentRow{ID: "planner", Status: "idle"}
 	m.resize()
 	return m
