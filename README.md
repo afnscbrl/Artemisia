@@ -189,8 +189,8 @@ resume; tested coverage is derived from the session's findings/endpoints/inputs
 stores. Reads through Grep or Bash are not counted. The excluded count is shown
 in the tab and in the planner's coverage block.
 
-`/provider` lists the switchable profiles (built-ins `opencode` and `codex`, plus
-any `providers` configured in `artemisia.json`). `/model <id>` changes the model
+`/provider` lists the switchable profiles (built-ins `opencode`, `codex` and
+`fireworks`, plus any `providers` configured in `artemisia.json`). `/model <id>` changes the model
 under the current access. Both rebuild the provider against the current
 credentials and swap it in without restarting the session.
 
@@ -340,9 +340,10 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 ### Fireworks AI
 
 Set `FIREWORKS_API_KEY` and start with `--provider fireworks` (optionally with
-`--model accounts/fireworks/models/<model>`). `fireworks` selects the
-OpenAI-compatible wire format and defaults the base URL to
-`https://api.fireworks.ai/inference/v1`. If you omit `--model`, run `/models`
+`--model accounts/fireworks/models/<model>`), or switch later in-session with
+`/provider fireworks`. `fireworks` selects the OpenAI-compatible wire format,
+defaults the base URL to `https://api.fireworks.ai/inference/v1`, and presets
+`accounts/fireworks/models/glm-5p3-flash` (override with `/model` or `/models`). If you omit `--model`, run `/models`
 and pick a model from the Fireworks catalog (or another connected provider).
 Passing `--provider fireworks` uses `FIREWORKS_API_KEY` unless `--api-key` is
 given explicitly, and replaces inherited model/base URL values from a different

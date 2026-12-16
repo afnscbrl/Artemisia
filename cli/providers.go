@@ -14,7 +14,10 @@ import (
 	"github.com/afnscbrl/Norma/llm"
 )
 
-const fireworksBaseURL = "https://api.fireworks.ai/inference/v1"
+const (
+	fireworksBaseURL      = "https://api.fireworks.ai/inference/v1"
+	fireworksDefaultModel = "accounts/fireworks/models/glm-5p3-flash"
+)
 
 // ProviderProfile is a named LLM access preset switchable at runtime.
 type ProviderProfile struct {
@@ -26,12 +29,14 @@ type ProviderProfile struct {
 	CyberAccessProgram string `json:"cyber_access_program,omitempty"`
 }
 
-// providerProfiles merges configured profiles onto the built-in opencode/codex
-// presets. Configured entries win; partial entries inherit the built-in values.
+// providerProfiles merges configured profiles onto the built-in
+// opencode/codex/fireworks presets. Configured entries win; partial entries
+// inherit the built-in values.
 func (c Config) providerProfiles() map[string]ProviderProfile {
 	profiles := map[string]ProviderProfile{
-		"opencode": {Provider: "openai", Model: "deepseek-v4.1-flash", BaseURL: "https://opencode.ai/inference/go/v1"},
-		"codex":    {Provider: "codex", Model: "gpt-6-sol"},
+		"opencode":  {Provider: "openai", Model: "deepseek-v4.1-flash", BaseURL: "https://opencode.ai/inference/go/v1"},
+		"codex":     {Provider: "codex", Model: "gpt-6-sol"},
+		"fireworks": {Provider: "fireworks", Model: fireworksDefaultModel, BaseURL: fireworksBaseURL, APIKey: fireworksAPIKey()},
 	}
 	// Keep the model/base URL of the session that is already on OpenCode.
 	if strings.Contains(strings.ToLower(c.BaseURL), "opencode.ai") {
@@ -43,6 +48,21 @@ func (c Config) providerProfiles() map[string]ProviderProfile {
 			p.BaseURL = c.BaseURL
 		}
 		profiles["opencode"] = p
+	}
+	if isFireworks(c.Provider, c.BaseURL) {
+		p := profiles["fireworks"]
+		if strings.TrimSpace(c.Model) != "" {
+			p.Model = c.Model
+		}
+		if strings.TrimSpace(c.BaseURL) != "" {
+			p.BaseURL = c.BaseURL
+		}
+		if key := fireworksAPIKey(); key != "" {
+			p.APIKey = key
+		} else if strings.TrimSpace(c.APIKey) != "" {
+			p.APIKey = c.APIKey
+		}
+		profiles["fireworks"] = p
 	}
 	for name, p := range c.Providers {
 		name = strings.TrimSpace(name)
@@ -120,7 +140,8 @@ func resolveProviderAuth(cfg Config) (providerName, baseURL, apiKey string) {
 	if providerName == "" {
 		providerName = string(llm.FormatAnthropic)
 	}
-	if isFireworks(providerName, baseURL) {
+	fireworks := isFireworks(providerName, baseURL)
+	if fireworks {
 		if providerName == "fireworks" {
 			providerName = string(llm.FormatOpenAI)
 		}
@@ -131,10 +152,10 @@ func resolveProviderAuth(cfg Config) (providerName, baseURL, apiKey string) {
 			apiKey = fireworksAPIKey()
 		}
 	}
-	if apiKey == "" && strings.Contains(strings.ToLower(baseURL), "opencode.ai") {
+	if apiKey == "" && !fireworks && strings.Contains(strings.ToLower(baseURL), "opencode.ai") {
 		apiKey = strings.TrimSpace(os.Getenv("OPENCODE_API_KEY"))
 	}
-	if apiKey == "" {
+	if apiKey == "" && !fireworks {
 		switch providerName {
 		case string(llm.FormatAnthropic):
 			apiKey = strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
@@ -152,6 +173,8 @@ func (c Config) withProviderProfile(p ProviderProfile) Config {
 	trial.BaseURL = p.BaseURL
 	if strings.TrimSpace(p.APIKey) != "" {
 		trial.APIKey = p.APIKey
+	} else if isFireworks(p.Provider, p.BaseURL) {
+		trial.APIKey = ""
 	}
 	trial.CodexAuth = p.CodexAuth
 	trial.CyberAccessProgram = p.CyberAccessProgram

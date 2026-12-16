@@ -156,6 +156,24 @@ func TestProviderProfilesBuiltins(t *testing.T) {
 	if p, ok := profiles["codex"]; !ok || p.Provider != "codex" {
 		t.Fatalf("codex profile = %+v (ok=%v)", p, ok)
 	}
+	if p, ok := profiles["fireworks"]; !ok || p.Provider != "fireworks" || p.BaseURL != fireworksBaseURL || p.Model == "" {
+		t.Fatalf("fireworks profile = %+v (ok=%v)", p, ok)
+	}
+}
+
+func TestSetProviderProfileFireworks(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "fw-key")
+	_, h := newTestTUI(t)
+	defer h.Close()
+	if err := h.SetProviderProfile("fireworks"); err != nil {
+		t.Fatalf("SetProviderProfile(fireworks): %v", err)
+	}
+	if h.cfg.Provider != "fireworks" || h.cfg.BaseURL != fireworksBaseURL || !strings.HasPrefix(h.cfg.Model, "accounts/fireworks/models/") {
+		t.Fatalf("fireworks profile not applied: provider=%q model=%q base=%q", h.cfg.Provider, h.cfg.Model, h.cfg.BaseURL)
+	}
+	if h.cfg.APIKey != "fw-key" {
+		t.Fatalf("api key = %q", h.cfg.APIKey)
+	}
 }
 
 func TestSetModelAndProviderProfile(t *testing.T) {
@@ -185,7 +203,7 @@ func TestTUIProviderCommands(t *testing.T) {
 	defer h.Close()
 
 	m.command("/provider")
-	foundOpenCode, foundCodex := false, false
+	foundOpenCode, foundCodex, foundFireworks := false, false, false
 	for _, line := range m.chat {
 		if strings.Contains(line.Text, "opencode") {
 			foundOpenCode = true
@@ -193,8 +211,11 @@ func TestTUIProviderCommands(t *testing.T) {
 		if strings.Contains(line.Text, "codex") {
 			foundCodex = true
 		}
+		if strings.Contains(line.Text, "fireworks") {
+			foundFireworks = true
+		}
 	}
-	if !foundOpenCode || !foundCodex {
+	if !foundOpenCode || !foundCodex || !foundFireworks {
 		t.Fatalf("/provider did not list built-ins: %+v", m.chat)
 	}
 
