@@ -191,21 +191,7 @@ func fetchProviderModels(ctx context.Context, cfg Config) ([]fetchedModel, error
 	client := modelHTTPClient(baseURL, cfg.LLMProxy, "")
 	client.Timeout = 20 * time.Second
 	if isFireworks(cfg.Provider, baseURL) {
-		models, err := fetchOpenAIStyleModels(ctx, client, fireworksCatalogURL(baseURL), apiKey)
-		if err == nil {
-			return models, nil
-		}
-		altBase := strings.TrimSpace(baseURL)
-		if altBase == "" {
-			altBase = fireworksBaseURL
-		}
-		altURL := strings.TrimRight(altBase, "/") + "/models"
-		if altURL != fireworksCatalogURL(baseURL) {
-			if alt, altErr := fetchOpenAIStyleModels(ctx, client, altURL, apiKey); altErr == nil {
-				return alt, nil
-			}
-		}
-		return nil, err
+		return fetchFireworksModels(ctx, client, baseURL, apiKey)
 	}
 	switch providerName {
 	case string(llm.FormatAnthropic):
@@ -231,14 +217,102 @@ func fetchProviderModels(ctx context.Context, cfg Config) ([]fetchedModel, error
 	}
 }
 
-func fireworksCatalogURL(baseURL string) string {
+func fireworksHost(baseURL string) string {
 	base := "https://api.fireworks.ai"
 	if strings.TrimSpace(baseURL) != "" {
 		if u, err := url.Parse(baseURL); err == nil && u.Scheme != "" && u.Host != "" {
 			base = u.Scheme + "://" + u.Host
 		}
 	}
-	return strings.TrimRight(base, "/") + "/v1/serverless/models?use_cases=coding"
+	return strings.TrimRight(base, "/")
+}
+
+func fireworksCatalogURL(baseURL string) string {
+	return fireworksHost(baseURL) + "/v1/serverless/models?use_cases=coding"
+}
+
+func fetchFireworksModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]fetchedModel, error) {
+	firstErr := error(nil)
+	if models, err := fetchOpenAIStyleModels(ctx, client, fireworksCatalogURL(baseURL), apiKey); err == nil {
+		return models, nil
+	} else {
+		firstErr = err
+	}
+	if models, err := fetchFireworksGatewayModels(ctx, client, fireworksHost(baseURL), apiKey); err == nil {
+		return models, nil
+	}
+	altBase := strings.TrimSpace(baseURL)
+	if altBase == "" {
+		altBase = fireworksBaseURL
+	}
+	altURL := strings.TrimRight(altBase, "/") + "/models"
+	if models, err := fetchOpenAIStyleModels(ctx, client, altURL, apiKey); err == nil {
+		return models, nil
+	}
+	return nil, firstErr
+}
+
+type fireworksGatewayModel struct {
+	Name               string `json:"name"`
+	DisplayName        string `json:"displayName"`
+	Kind               string `json:"kind"`
+	SupportsServerless *bool  `json:"supportsServerless"`
+}
+
+type fireworksGatewayPage struct {
+	Models        []fireworksGatewayModel `json:"models"`
+	NextPageToken string                  `json:"nextPageToken"`
+}
+
+func fetchFireworksGatewayModels(ctx context.Context, client *http.Client, host, apiKey string) ([]fetchedModel, error) {
+	var out []fetchedModel
+	seen := map[string]bool{}
+	pageToken := ""
+	for page := 0; page < 10; page++ {
+		endpoint := host + "/v1/accounts/fireworks/models?filter=supports_serverless%3Dtrue&pageSize=200"
+		if pageToken != "" {
+			endpoint += "&pageToken=" + url.QueryEscape(pageToken)
+		}
+		headers := map[string]string{}
+		if strings.TrimSpace(apiKey) != "" {
+			headers["Authorization"] = "Bearer " + apiKey
+		}
+		raw, err := fetchedModelsRequest(ctx, client, endpoint, headers)
+		if err != nil {
+			return nil, err
+		}
+		var doc fireworksGatewayPage
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, fmt.Errorf("decode Fireworks models: %w", err)
+		}
+		for _, m := range doc.Models {
+			id := strings.TrimSpace(m.Name)
+			if id == "" || seen[id] {
+				continue
+			}
+			if m.SupportsServerless != nil && !*m.SupportsServerless {
+				continue
+			}
+			kind := strings.ToLower(m.Kind)
+			if strings.Contains(kind, "embedding") || strings.Contains(kind, "router") {
+				continue
+			}
+			seen[id] = true
+			name := strings.TrimSpace(m.DisplayName)
+			if name == id {
+				name = ""
+			}
+			out = append(out, fetchedModel{ID: id, Name: name})
+		}
+		pageToken = strings.TrimSpace(doc.NextPageToken)
+		if pageToken == "" {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("empty Fireworks model catalog")
+	}
+	return out, nil
 }
 
 func fetchedModelsRequest(ctx context.Context, client *http.Client, endpoint string, headers map[string]string) ([]byte, error) {
@@ -331,7 +405,14 @@ func parseModelList(raw []byte) ([]fetchedModel, error) {
 		case string:
 			add(it, "")
 		case map[string]any:
-			if typ, _ := it["type"].(string); typ != "" && !strings.EqualFold(typ, "chat") {
+			if typ, _ := it["type"].(string); typ != "" {
+				lt := strings.ToLower(strings.TrimSpace(typ))
+				switch lt {
+				case "embedding", "embeddings", "image", "images", "audio", "video", "moderation", "rerank", "reranker":
+					continue
+				}
+			}
+			if kind, _ := it["kind"].(string); strings.EqualFold(strings.TrimSpace(kind), "router") {
 				continue
 			}
 			rawName, _ := it["name"].(string)

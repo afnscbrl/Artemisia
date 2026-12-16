@@ -80,7 +80,7 @@ func TestListModelChoicesFireworksCatalog(t *testing.T) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[{"name":"accounts/fireworks/models/test-chat","displayName":"Test Chat"}]}`))
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"accounts/fireworks/models/test-chat","object":"model","type":"model","display_name":"Test Chat"}]}`))
 	}))
 	defer srv.Close()
 	_, h := newTestTUI(t)
@@ -102,6 +102,39 @@ func TestListModelChoicesFireworksCatalog(t *testing.T) {
 	}
 	if len(choices) != 1 || choices[0].Model != "accounts/fireworks/models/test-chat" || choices[0].Name != "Test Chat" {
 		t.Fatalf("choices = %+v", choices)
+	}
+}
+
+func TestFireworksCatalogFallbackToGateway(t *testing.T) {
+	clearModelProviderEnv(t)
+	t.Setenv("FIREWORKS_API_KEY", "fw-key")
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/serverless/models":
+			http.Error(w, `{"error":{"message":"temporarily unavailable"}}`, http.StatusServiceUnavailable)
+		case "/v1/accounts/fireworks/models":
+			_, _ = w.Write([]byte(`{"models":[{"name":"accounts/fireworks/models/gateway-chat","displayName":"Gateway Chat","kind":"HF_BASE_MODEL","supportsServerless":true},{"name":"accounts/fireworks/models/embed","displayName":"Embed","kind":"EMBEDDING_MODEL","supportsServerless":true}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	_, h := newTestTUI(t)
+	defer h.Close()
+	h.cfg.Provider = "fireworks"
+	h.cfg.Model = "accounts/fireworks/models/gateway-chat"
+	h.cfg.BaseURL = srv.URL
+	h.cfg.APIKey = ""
+
+	choices, _, err := h.ListModelChoices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(choices) != 1 || choices[0].Model != "accounts/fireworks/models/gateway-chat" || choices[0].Name != "Gateway Chat" {
+		t.Fatalf("choices = %+v paths=%v", choices, paths)
 	}
 }
 
