@@ -59,9 +59,6 @@ func (c Config) providerProfiles() map[string]ProviderProfile {
 		if strings.TrimSpace(p.BaseURL) == "" {
 			p.BaseURL = base.BaseURL
 		}
-		if strings.TrimSpace(p.APIKey) == "" {
-			p.APIKey = c.APIKey
-		}
 		if isFireworks(p.Provider, p.BaseURL) {
 			if strings.TrimSpace(p.BaseURL) == "" {
 				p.BaseURL = fireworksBaseURL
@@ -69,6 +66,9 @@ func (c Config) providerProfiles() map[string]ProviderProfile {
 			if strings.TrimSpace(p.APIKey) == "" {
 				p.APIKey = fireworksAPIKey()
 			}
+		}
+		if strings.TrimSpace(p.APIKey) == "" {
+			p.APIKey = c.APIKey
 		}
 		profiles[name] = p
 	}
@@ -120,7 +120,31 @@ func resolveProviderAuth(cfg Config) (providerName, baseURL, apiKey string) {
 			apiKey = fireworksAPIKey()
 		}
 	}
+	if apiKey == "" && strings.Contains(strings.ToLower(baseURL), "opencode.ai") {
+		apiKey = strings.TrimSpace(os.Getenv("OPENCODE_API_KEY"))
+	}
+	if apiKey == "" {
+		switch providerName {
+		case string(llm.FormatAnthropic):
+			apiKey = strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
+		case string(llm.FormatOpenAI), string(llm.FormatOpenAIResponses):
+			apiKey = strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+		}
+	}
 	return providerName, baseURL, apiKey
+}
+
+func (c Config) withProviderProfile(p ProviderProfile) Config {
+	trial := c
+	trial.Provider = p.Provider
+	trial.Model = p.Model
+	trial.BaseURL = p.BaseURL
+	if strings.TrimSpace(p.APIKey) != "" {
+		trial.APIKey = p.APIKey
+	}
+	trial.CodexAuth = p.CodexAuth
+	trial.CyberAccessProgram = p.CyberAccessProgram
+	return trial
 }
 
 // buildProvider creates the underlying LLM provider from cfg: the Codex
@@ -279,6 +303,21 @@ func (s *switchableProvider) Label() string {
 	return s.label
 }
 
+func (h *app) applyProviderConfig(trial Config, label string) error {
+	prov, err := buildProvider(trial, h.sessionID)
+	if err != nil {
+		return err
+	}
+	h.swapper.Swap(prov, label)
+	h.cfg.Provider = trial.Provider
+	h.cfg.Model = trial.Model
+	h.cfg.BaseURL = trial.BaseURL
+	h.cfg.APIKey = trial.APIKey
+	h.cfg.CodexAuth = trial.CodexAuth
+	h.cfg.CyberAccessProgram = trial.CyberAccessProgram
+	return nil
+}
+
 // SetModel rebuilds the provider with a new model for the current access and
 // swaps it in. Sessions and workers using the switchable provider pick it up on
 // their next call.
@@ -289,13 +328,7 @@ func (h *app) SetModel(model string) error {
 	}
 	trial := h.cfg
 	trial.Model = model
-	prov, err := buildProvider(trial, h.sessionID)
-	if err != nil {
-		return err
-	}
-	h.swapper.Swap(prov, providerLabel(trial))
-	h.cfg.Model = model
-	return nil
+	return h.applyProviderConfig(trial, providerLabel(trial))
 }
 
 // SetProviderProfile switches to a named access profile (opencode, codex, ...).
@@ -309,27 +342,33 @@ func (h *app) SetProviderProfile(name string) error {
 	if !ok {
 		return fmt.Errorf("unknown provider %q (have: %s)", name, strings.Join(h.cfg.providerProfileNames(), ", "))
 	}
+	trial := h.cfg.withProviderProfile(p)
+	return h.applyProviderConfig(trial, name+" ("+providerLabel(trial)+")")
+}
+
+// SelectModelChoice switches to the provider/model chosen from /models.
+func (h *app) SelectModelChoice(choice ModelChoice) error {
+	model := strings.TrimSpace(choice.Model)
+	if model == "" {
+		return errors.New("empty model")
+	}
 	trial := h.cfg
-	trial.Provider = p.Provider
-	trial.Model = p.Model
-	trial.BaseURL = p.BaseURL
-	if strings.TrimSpace(p.APIKey) != "" {
-		trial.APIKey = p.APIKey
+	label := providerLabel(trial)
+	if choice.Profile != "" {
+		profiles := h.cfg.providerProfiles()
+		p, ok := profiles[choice.Profile]
+		if !ok {
+			return fmt.Errorf("unknown provider profile %q", choice.Profile)
+		}
+		trial = h.cfg.withProviderProfile(p)
 	}
-	trial.CodexAuth = p.CodexAuth
-	trial.CyberAccessProgram = p.CyberAccessProgram
-	prov, err := buildProvider(trial, h.sessionID)
-	if err != nil {
-		return err
+	trial.Model = model
+	if choice.Profile != "" {
+		label = choice.Profile + " (" + providerLabel(trial) + ")"
+	} else {
+		label = providerLabel(trial)
 	}
-	h.swapper.Swap(prov, name+" ("+providerLabel(trial)+")")
-	h.cfg.Provider = trial.Provider
-	h.cfg.Model = trial.Model
-	h.cfg.BaseURL = trial.BaseURL
-	h.cfg.APIKey = trial.APIKey
-	h.cfg.CodexAuth = trial.CodexAuth
-	h.cfg.CyberAccessProgram = trial.CyberAccessProgram
-	return nil
+	return h.applyProviderConfig(trial, label)
 }
 
 // TotalUsage returns the session-wide provider usage (main, chat, planner and

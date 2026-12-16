@@ -321,6 +321,48 @@ func (u *ui) loop(ctx context.Context, h *app) error {
 				u.rsiCommand(h, strings.TrimSpace(strings.TrimPrefix(line, "/rsi")))
 			case line == "/skills" || strings.HasPrefix(line, "/skills "):
 				u.skillsCommand(h, strings.TrimSpace(strings.TrimPrefix(line, "/skills")))
+			case line == "/models" || strings.HasPrefix(line, "/models "):
+				arg := strings.TrimSpace(strings.TrimPrefix(line, "/models"))
+				choices, warnings, err := h.ListModelChoices(ctx)
+				if err != nil {
+					fmt.Fprintf(u.out, "\033[31mmodels: %v\033[0m\n", err)
+					continue
+				}
+				for _, w := range warnings {
+					fmt.Fprintf(u.out, "\033[33mmodels: %s\033[0m\n", w)
+				}
+				if n, convErr := strconv.Atoi(arg); convErr == nil {
+					if n < 1 || n > len(choices) {
+						fmt.Fprintf(u.out, "models: choose 1..%d\n", len(choices))
+						continue
+					}
+					choice := choices[n-1]
+					if err := h.SelectModelChoice(choice); err != nil {
+						fmt.Fprintf(u.out, "\033[31mmodel: %v\033[0m\n", err)
+						continue
+					}
+					fmt.Fprintf(u.out, "model -> %s (%s)\n", h.cfg.Model, providerLabel(h.cfg))
+					continue
+				}
+				fmt.Fprintln(u.out, "models (use /models <n> to select):")
+				shown := 0
+				for i, c := range choices {
+					if arg != "" && len(filterModelChoices([]ModelChoice{c}, arg)) == 0 {
+						continue
+					}
+					label := c.Model
+					if c.Name != "" && c.Name != c.Model {
+						label += "  " + c.Name
+					}
+					if modelChoiceIsCurrent(c, h.cfg) {
+						label += "  (current)"
+					}
+					fmt.Fprintf(u.out, "  %3d  %-10s %-10s %s\n", i+1, targetDisplayName(c.Profile), c.Provider, label)
+					shown++
+				}
+				if shown == 0 {
+					fmt.Fprintln(u.out, "models: no matches")
+				}
 			case line == "/model" || strings.HasPrefix(line, "/model "):
 				arg := strings.TrimSpace(strings.TrimPrefix(line, "/model"))
 				if arg == "" {
@@ -376,6 +418,7 @@ Commands:
   /skills block all | block <name> | unblock all | unblock <name>
   /yes               toggle auto-approve of mutating tool calls
   /thinking          toggle display of model reasoning
+  /models [n|text]   list or choose models from connected providers
   /model [id]        show or switch the model (keeps the current access)
   /provider [name]   list or switch access profiles (opencode, codex, ...)
   /exit, /quit       leave

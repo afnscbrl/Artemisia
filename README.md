@@ -152,6 +152,7 @@ Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scro
 `Enter` sends, `Esc` cancels the running turn, `Ctrl+C` quits. In Chat, type
 `/auto <goal>` to start the planner/worker loop; the view switches to Agents and
 updates live. Other commands: `/auto-input [goal]` (input-focused planner/worker run), `/chat <prompt>` (parallel main-agent turn),
+`/models [filter]` (fetch models from every connected provider and pick one),
 `/model [id]` and `/provider [name]` (switch the model or the access profile
 in-place — the live session and workers pick it up on the next call),
 `/context`, `/endpoints`, `/inputs`, `/skills`, `/mcp`, `/findings`, `/rsi`,
@@ -178,6 +179,14 @@ in the tab and in the planner's coverage block.
 any `providers` configured in `artemisia.json`). `/model <id>` changes the model
 under the current access. Both rebuild the provider against the current
 credentials and swap it in without restarting the session.
+
+`/models` queries the model catalog of each connected provider (`/models` on
+OpenAI-compatible endpoints, `/v1/models` on Anthropic-compatible endpoints, the
+OpenCode Go model list, and Fireworks' serverless catalog), opens a selectable
+list in the Chat tab, and switches provider profile + model on Enter. Type
+`/models <text>` to filter the list. The REPL accepts `/models` to list and
+`/models <number>` to select. Providers whose catalog cannot be fetched still
+offer their configured model.
 
 `/pause` cancels the active turn; for an autonomous run it marks
 `orchestration.json` as paused and prints the session id. `/resume <id>` reloads

@@ -165,6 +165,13 @@ type tuiChatDone struct {
 	Parallel bool // a /chat side turn running alongside /auto
 }
 
+type tuiModelsMsg struct {
+	Choices  []ModelChoice
+	Warnings []string
+	Err      error
+	Filter   string
+}
+
 type tuiOrchEvent struct{ Ev orchestrator.Event }
 
 type tuiAutoDone struct {
@@ -224,6 +231,7 @@ const (
 	modalInputFlow
 	modalFindingDetail
 	modalGraphDetail
+	modalModels
 	modalConfirmAuto
 )
 
@@ -255,6 +263,8 @@ type modalState struct {
 	CopyStatus    string
 	GraphBody     string
 	modalScroll   int
+	ModelChoices  []ModelChoice
+	ModelCursor   int
 
 	Question       tool.Question
 	RespPermission chan permission.Decision
@@ -494,6 +504,31 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.snapshot()
 		m.refreshViewport()
 		return m, waitTUIEvent(m.bridge)
+
+	case tuiModelsMsg:
+		if msg.Err != nil {
+			m.appendChat("system", "models: "+msg.Err.Error())
+		} else {
+			choices := filterModelChoices(msg.Choices, msg.Filter)
+			if len(choices) == 0 {
+				if strings.TrimSpace(msg.Filter) != "" {
+					m.appendChat("system", fmt.Sprintf("models: no match for %q", msg.Filter))
+				} else {
+					m.appendChat("system", "models: no models available from connected providers")
+				}
+			} else {
+				m.modal = &modalState{
+					Kind:         modalModels,
+					Title:        "Models",
+					Body:         strings.Join(msg.Warnings, " · "),
+					ModelChoices: choices,
+					ModelCursor:  currentModelChoiceIndex(choices, m.app.cfg),
+				}
+			}
+		}
+		m.snapshot()
+		m.refreshViewport()
+		return m, nil
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -1095,6 +1130,52 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "pgdown", "ctrl+d", "alt+down":
 			md.modalScroll += maxInt(1, m.height/2)
 		}
+	case modalModels:
+		switch key {
+		case "esc", "q":
+			m.modal = nil
+		case "enter":
+			var choice ModelChoice
+			ok := len(md.ModelChoices) > 0
+			if ok {
+				if md.ModelCursor < 0 {
+					md.ModelCursor = 0
+				}
+				if md.ModelCursor >= len(md.ModelChoices) {
+					md.ModelCursor = len(md.ModelChoices) - 1
+				}
+				choice = md.ModelChoices[md.ModelCursor]
+			}
+			m.modal = nil
+			if ok {
+				if err := m.app.SelectModelChoice(choice); err != nil {
+					m.appendChat("system", "model: "+err.Error())
+				} else {
+					m.appendChat("system", fmt.Sprintf("model -> %s (%s)", m.app.cfg.Model, providerLabel(m.app.cfg)))
+					m.appendActivity("model: " + m.app.cfg.Model + " [" + targetDisplayName(choice.Profile) + "]")
+				}
+			}
+		case "up", "k":
+			if md.ModelCursor > 0 {
+				md.ModelCursor--
+			}
+		case "down", "j":
+			if md.ModelCursor < len(md.ModelChoices)-1 {
+				md.ModelCursor++
+			}
+		case "home":
+			md.ModelCursor = 0
+		case "end":
+			if len(md.ModelChoices) > 0 {
+				md.ModelCursor = len(md.ModelChoices) - 1
+			}
+		case "pgup":
+			md.ModelCursor = maxInt(0, md.ModelCursor-maxInt(1, m.modelChoiceVisibleRows()))
+		case "pgdown":
+			if len(md.ModelChoices) > 0 {
+				md.ModelCursor = minInt(len(md.ModelChoices)-1, md.ModelCursor+maxInt(1, m.modelChoiceVisibleRows()))
+			}
+		}
 	case modalConfirmAuto:
 		switch key {
 		case "y", "enter":
@@ -1250,7 +1331,7 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.shutdown()
 		return tea.Quit
 	case cmd == "/help":
-		m.appendChat("system", "commands: /auto <goal>, /auto-input [goal] (input-focused), /chat <prompt> (parallel main agent), /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /coverage, /session, /sessions, /pause, /resume <session-id>, /yes, /clear, /quit")
+		m.appendChat("system", "commands: /auto <goal>, /auto-input [goal] (input-focused), /chat <prompt> (parallel main agent), /models [filter], /model [id], /provider [name], /context, /endpoints, /inputs, /skills [block|unblock <name|all>], /mcp, /findings, /rsi, /policy, /agents, /graph, /activity, /ask, /resolve, /coverage, /session, /sessions, /pause, /resume <session-id>, /yes, /clear, /quit")
 		m.setTab(tabChat)
 	case cmd == "/auto":
 		goal := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
@@ -1264,6 +1345,11 @@ func (m *tuiModel) command(text string) tea.Cmd {
 	case cmd == "/chat":
 		prompt := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		m.startChatTurn(prompt)
+	case cmd == "/models":
+		filter := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+		m.appendChat("system", "loading models from connected providers…")
+		m.refreshViewport()
+		return m.fetchModelChoices(filter)
 	case cmd == "/model":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		if arg == "" {
@@ -1342,6 +1428,16 @@ func (m *tuiModel) command(text string) tea.Cmd {
 	m.snapshot()
 	m.refreshViewport()
 	return nil
+}
+
+func (m *tuiModel) fetchModelChoices(filter string) tea.Cmd {
+	app := m.app
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		choices, warnings, err := app.ListModelChoices(ctx)
+		return tuiModelsMsg{Choices: choices, Warnings: warnings, Err: err, Filter: filter}
+	}
 }
 
 func (m *tuiModel) startPrompt(input string) {

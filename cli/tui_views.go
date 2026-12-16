@@ -697,6 +697,8 @@ func (m *tuiModel) renderModal() string {
 		if md.CopyStatus != "" {
 			b.WriteString("\n" + stMuted.Render(md.CopyStatus))
 		}
+	case modalModels:
+		b.WriteString(m.renderModelChoices(md, width))
 	case modalConfirmAuto:
 		b.WriteString(wrapText(md.Body, width-8) + "\n\n")
 		fmt.Fprintf(&b, "%s %s\n\n", stMuted.Render("goal:"), truncate(md.Goal, width-12))
