@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,6 +251,50 @@ func TestTUIGraphOpensSpecificIntentAndFact(t *testing.T) {
 	view = m.View()
 	if m.graphGoalCollapsed || !strings.Contains(view, "Check IDOR") || !strings.Contains(view, "Facts") || !strings.Contains(view, "[expanded]") {
 		t.Fatalf("goal did not expand:\n%s", view)
+	}
+}
+
+func TestTUIGraphScrollingRevealsSelectionAndScrollbar(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
+	m.hasOrch = true
+	intents := make([]orchestrator.Intent, 0, 25)
+	for i := 0; i < 25; i++ {
+		intents = append(intents, orchestrator.Intent{
+			ID: fmt.Sprintf("i-%02d", i), Summary: fmt.Sprintf("Intent %02d", i), Status: "pending",
+		})
+	}
+	m.orch = orchestrator.State{Goal: "big graph goal", Status: "running", Intents: intents}
+	m.setTab(tabGraph)
+	for i := 0; i < 24; i++ {
+		m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	view := m.View()
+	if !strings.Contains(view, "Intent 24") {
+		t.Fatalf("selected row below the fold was not revealed:\n%s", view)
+	}
+	if m.viewport.YOffset == 0 {
+		t.Fatal("graph selection did not scroll the viewport")
+	}
+	if !strings.Contains(view, "█") && !strings.Contains(view, "│") {
+		t.Fatalf("scrollbar not rendered:\n%s", view)
+	}
+
+	m.viewport.GotoTop()
+	m.graphReveal = false
+	m.refreshViewport()
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	if m.viewport.YOffset == 0 {
+		t.Fatal("ctrl+d did not scroll the graph viewport")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m.viewport.GotoTop()
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	if m.viewport.YOffset != 0 {
+		t.Fatalf("home did not return to top: offset=%d", m.viewport.YOffset)
 	}
 }
 

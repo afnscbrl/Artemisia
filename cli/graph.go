@@ -47,6 +47,16 @@ func (m *tuiModel) clampGraphCursor() []graphRow {
 	return rows
 }
 
+func graphSelectedLine(content string) int {
+	marker := stAccent.Render("› ")
+	for i, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, marker) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (m *tuiModel) moveGraphCursor(delta int) {
 	rows := m.clampGraphCursor()
 	if len(rows) == 0 {

@@ -93,7 +93,58 @@ func (m *tuiModel) renderInput() string {
 	if m.active == tabChat {
 		return stPrompt.Render("› ") + m.input.View()
 	}
-	return stMuted.Render("tab: next · 1-9/0: jump · ←/→: tabs · ↑/↓: scroll · q: quit · ctrl+c: quit")
+	if m.active == tabGraph && m.hasOrch {
+		return stMuted.Render("↑/↓: select · enter: open · g: collapse · ctrl+u/d: scroll · tab: next · q: quit")
+	}
+	return stMuted.Render("tab: next · 1-9/0: jump · ←/→: tabs · ↑/↓: scroll · ctrl+u/d: page · q: quit · ctrl+c: quit")
+}
+
+func (m *tuiModel) renderViewport() string {
+	view := m.viewport.View()
+	height := m.viewport.Height
+	total := m.viewport.TotalLineCount()
+	if height <= 0 || total <= height {
+		return view
+	}
+	lines := strings.Split(view, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	thumbSize := maxInt(1, height*height/total)
+	if thumbSize > height {
+		thumbSize = height
+	}
+	maxTop := height - thumbSize
+	maxScroll := total - height
+	top := 0
+	if maxScroll > 0 {
+		top = m.viewport.YOffset * maxTop / maxScroll
+		if top < 0 {
+			top = 0
+		}
+		if top > maxTop {
+			top = maxTop
+		}
+	}
+	track := stMuted.Render("│")
+	thumb := stAccent.Render("█")
+	var b strings.Builder
+	for i := 0; i < height; i++ {
+		glyph := track
+		if i >= top && i < top+thumbSize {
+			glyph = thumb
+		}
+		b.WriteString(lines[i])
+		b.WriteString(" ")
+		b.WriteString(glyph)
+		if i < height-1 {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
 func (m *tuiModel) totalUsage() llm.Usage {
@@ -143,7 +194,7 @@ func (m *tuiModel) renderChat() string {
 			stMuted.Render("Type a message and press enter."),
 			stMuted.Render("/auto <goal> starts the planner/worker loop."),
 			stMuted.Render("/findings, /rsi, /policy switch tabs."),
-			stMuted.Render("Tab cycles tabs · pgup/pgdn scrolls · esc cancels · ctrl+c quits."),
+			stMuted.Render("Tab cycles tabs · pgup/pgdn or ctrl+u/ctrl+d scrolls · esc cancels · ctrl+c quits."),
 		}, "\n"))
 	} else {
 		for _, line := range m.chat {
@@ -289,13 +340,13 @@ func (m *tuiModel) renderGraph() string {
 	}
 	if m.hasOrch {
 		if m.graphGoalCollapsed {
-			hint := "g: expand intents"
+			hint := "g: expand intents · ctrl+u/d: scroll"
 			if len(m.orch.Facts) > 0 {
-				hint = "↑/↓: select fact · enter: open · g: expand intents"
+				hint = "↑/↓: select fact · enter: open · g: expand intents · ctrl+u/d: scroll"
 			}
 			b.WriteString(stMuted.Render(hint) + "\n\n")
 		} else {
-			b.WriteString(stMuted.Render("↑/↓: select · enter: open intent/fact · g: collapse intents") + "\n\n")
+			b.WriteString(stMuted.Render("↑/↓: select · enter: open intent/fact · g: collapse intents · ctrl+u/d: scroll") + "\n\n")
 		}
 		goalState := "expanded"
 		if m.graphGoalCollapsed {
@@ -639,10 +690,10 @@ func (m *tuiModel) renderModal() string {
 		b.WriteString("\n\n" + stMuted.Render("esc/enter: close"))
 	case modalGraphDetail:
 		b.WriteString(m.renderGraphDetail(md, width))
-		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · esc/enter: close"))
+		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · ctrl+u/d: page · esc/enter: close"))
 	case modalFindingDetail:
 		b.WriteString(m.renderFindingDetail(md.FindingDetail, md.modalScroll, width))
-		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · c: copy full finding · esc/enter: close"))
+		b.WriteString("\n\n" + stMuted.Render("↑/↓: scroll · ctrl+u/d: page · c: copy full finding · esc/enter: close"))
 		if md.CopyStatus != "" {
 			b.WriteString("\n" + stMuted.Render(md.CopyStatus))
 		}

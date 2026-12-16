@@ -290,6 +290,7 @@ type tuiModel struct {
 	// Graph tab: collapse the whole Goal tree and select one intent/fact to open.
 	graphGoalCollapsed bool
 	graphCursor        int
+	graphReveal        bool
 
 	endpoints   []Endpoint
 	inputs      []Input
@@ -516,7 +517,7 @@ func (m *tuiModel) View() string {
 		body := lipglossPlace(m.width, maxInt(3, m.height-2), m.renderModal())
 		return strings.Join([]string{header, tabs, body}, "\n")
 	}
-	content := m.viewport.View()
+	content := m.renderViewport()
 	status := m.renderStatus()
 	input := m.renderInput()
 	return strings.Join([]string{header, tabs, content, status, input}, "\n")
@@ -554,6 +555,26 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.viewport.ScrollDown(maxInt(1, m.viewport.Height/2))
 		return m, nil
+	case "ctrl+u", "alt+up":
+		if m.active != tabChat {
+			m.viewport.ScrollUp(maxInt(1, m.viewport.Height/2))
+			return m, nil
+		}
+	case "ctrl+d", "alt+down":
+		if m.active != tabChat {
+			m.viewport.ScrollDown(maxInt(1, m.viewport.Height/2))
+			return m, nil
+		}
+	case "home":
+		if m.active != tabChat {
+			m.viewport.GotoTop()
+			return m, nil
+		}
+	case "end":
+		if m.active != tabChat {
+			m.viewport.GotoBottom()
+			return m, nil
+		}
 	}
 
 	// In Chat, the side arrows move the prompt cursor while there is room, but
@@ -792,14 +813,17 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "g":
 			m.graphGoalCollapsed = !m.graphGoalCollapsed
 			m.clampGraphCursor()
+			m.graphReveal = true
 			m.refreshViewport()
 			return m, nil
 		case "up", "k":
 			m.moveGraphCursor(-1)
+			m.graphReveal = true
 			m.refreshViewport()
 			return m, nil
 		case "down", "j":
 			m.moveGraphCursor(1)
+			m.graphReveal = true
 			m.refreshViewport()
 			return m, nil
 		case "enter":
@@ -1030,12 +1054,12 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "down", "j":
 			md.modalScroll++
-		case "pgup":
+		case "pgup", "ctrl+u", "alt+up":
 			md.modalScroll -= maxInt(1, m.height/2)
 			if md.modalScroll < 0 {
 				md.modalScroll = 0
 			}
-		case "pgdown":
+		case "pgdown", "ctrl+d", "alt+down":
 			md.modalScroll += maxInt(1, m.height/2)
 		}
 	case modalFindingDetail:
@@ -1063,12 +1087,12 @@ func (m *tuiModel) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "down", "j":
 			md.modalScroll++
-		case "pgup":
+		case "pgup", "ctrl+u", "alt+up":
 			md.modalScroll -= maxInt(1, m.height/2)
 			if md.modalScroll < 0 {
 				md.modalScroll = 0
 			}
-		case "pgdown":
+		case "pgdown", "ctrl+d", "alt+down":
 			md.modalScroll += maxInt(1, m.height/2)
 		}
 	case modalConfirmAuto:
@@ -1685,6 +1709,9 @@ func (m *tuiModel) setTab(n int) {
 	}
 	m.active = n
 	m.viewport.GotoTop()
+	if n == tabGraph && m.hasOrch {
+		m.graphReveal = true
+	}
 	m.refreshViewport()
 }
 
@@ -1731,6 +1758,26 @@ func (m *tuiModel) refreshViewport() {
 	m.viewport.SetContent(content)
 	if m.active == tabChat {
 		m.viewport.GotoBottom()
+	} else if m.active == tabGraph && m.hasOrch && m.graphReveal {
+		m.graphReveal = false
+		if line := graphSelectedLine(content); line >= 0 {
+			m.ensureViewportLineVisible(line)
+		}
+	}
+}
+
+func (m *tuiModel) ensureViewportLineVisible(line int) {
+	h := m.viewport.Height
+	if h <= 0 || line < 0 {
+		return
+	}
+	margin := minInt(2, maxInt(0, (h-1)/2))
+	top := m.viewport.YOffset
+	bottom := top + h - margin
+	if line < top+margin {
+		m.viewport.SetYOffset(maxInt(0, line-margin))
+	} else if line >= bottom {
+		m.viewport.SetYOffset(maxInt(0, line-h+margin+1))
 	}
 }
 
