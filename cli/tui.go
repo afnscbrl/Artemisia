@@ -378,6 +378,9 @@ func newTUIModel(h *app, bridge *tuiBridge, version, startupPrompt, startupGoal 
 		}
 		m.chat = append(m.chat, chatLine{Role: "system", Text: note})
 	}
+	if h != nil && strings.TrimSpace(h.cfg.Model) == "" {
+		m.chat = append(m.chat, chatLine{Role: "system", Text: "no model selected: run /models to choose one from a connected provider"})
+	}
 	m.planner = agentRow{ID: "planner", Status: "idle"}
 	m.resize()
 	return m
@@ -1441,6 +1444,11 @@ func (m *tuiModel) fetchModelChoices(filter string) tea.Cmd {
 }
 
 func (m *tuiModel) startPrompt(input string) {
+	if strings.TrimSpace(m.app.cfg.Model) == "" {
+		m.appendChat("system", "no model selected: run /models to choose one from a connected provider")
+		m.refreshViewport()
+		return
+	}
 	if m.running || m.chatRunning {
 		m.appendChat("system", "a run is already in progress; press esc to cancel it")
 		return
@@ -1476,6 +1484,11 @@ func (m *tuiModel) startChatTurn(prompt string) {
 		m.refreshViewport()
 		return
 	}
+	if strings.TrimSpace(m.app.cfg.Model) == "" {
+		m.appendChat("system", "no model selected: run /models to choose one from a connected provider")
+		m.refreshViewport()
+		return
+	}
 	if !m.autoRunning {
 		m.startPrompt(prompt)
 		return
@@ -1486,6 +1499,11 @@ func (m *tuiModel) startChatTurn(prompt string) {
 // startParallelChat runs one main-agent turn alongside the autonomous loop. It
 // has its own running/cancel state so it never interferes with the /auto run.
 func (m *tuiModel) startParallelChat(prompt string) {
+	if strings.TrimSpace(m.app.cfg.Model) == "" {
+		m.appendChat("system", "no model selected: run /models to choose one from a connected provider")
+		m.refreshViewport()
+		return
+	}
 	if m.chatRunning {
 		m.appendChat("system", "a /chat turn is already running; press esc to cancel it")
 		m.refreshViewport()
@@ -1530,6 +1548,11 @@ func (m *tuiModel) requestAuto(goal string, inputFocus bool) {
 		m.appendChat("system", "usage: /auto <goal> or /auto-input [goal]")
 		return
 	}
+	if strings.TrimSpace(m.app.cfg.Model) == "" {
+		m.appendChat("system", "no model selected: run /models to choose one from a connected provider")
+		m.refreshViewport()
+		return
+	}
 	if m.running {
 		m.appendChat("system", "a run is already in progress; press esc to cancel it")
 		return
@@ -1552,6 +1575,11 @@ func (m *tuiModel) requestAuto(goal string, inputFocus bool) {
 }
 
 func (m *tuiModel) startAuto(goal string, mode permission.Mode, inputFocus bool) {
+	if strings.TrimSpace(m.app.cfg.Model) == "" {
+		m.appendChat("system", "no model selected: run /models to choose one from a connected provider")
+		m.refreshViewport()
+		return
+	}
 	if m.running {
 		return
 	}

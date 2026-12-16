@@ -50,7 +50,7 @@ func (m *tuiModel) renderHeader() string {
 	left := stTitle.Render("ARTEMISIA") + stMuted.Render(" "+m.version)
 	usage := m.totalUsage()
 	total := usage.InputTokens + usage.OutputTokens
-	right := stMuted.Render(fmt.Sprintf("%s · %s · %s · tokens %d", m.app.cfg.Model, state, shortID(m.app.sessionID), total))
+	right := stMuted.Render(fmt.Sprintf("%s · %s · %s · tokens %d", modelName(m.app.cfg), state, shortID(m.app.sessionID), total))
 	return left + "  " + right
 }
 

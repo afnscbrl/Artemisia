@@ -275,6 +275,9 @@ func (u *ui) runAuto(ctx context.Context, h *app, goal string, interactive, inpu
 	if goal == "" {
 		return orchestrator.State{}, fmt.Errorf("autonomous mode needs a goal: /auto <goal>")
 	}
+	if strings.TrimSpace(h.cfg.Model) == "" {
+		return orchestrator.State{}, fmt.Errorf("no model selected: use /models to choose one from a connected provider")
+	}
 	mode, ok := u.autoPermission(h, interactive)
 	if !ok {
 		return orchestrator.State{}, fmt.Errorf("autonomous mode aborted: pass --yes to auto-approve worker tools, or --read-only")

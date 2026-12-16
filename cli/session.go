@@ -270,9 +270,6 @@ func normalizedWorkers(n int) int {
 }
 
 func newHarness(cfg Config, sessionID, resumeID string, cb callbacks) (*app, error) {
-	if strings.TrimSpace(cfg.Model) == "" {
-		return nil, errors.New("no model configured: pass --model or set ARTEMISIA_LLM_MODEL / ARTEMISIA_MODEL (and a provider key such as ANTHROPIC_API_KEY, OPENAI_API_KEY or FIREWORKS_API_KEY)")
-	}
 	if cfg.WorkingDir == "" {
 		cfg.WorkingDir = mustCwd()
 	}

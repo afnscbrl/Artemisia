@@ -161,6 +161,10 @@ func (u *ui) askQuestion(_ context.Context, q tool.Question) tool.Answer {
 
 // runTurn streams one prompt through the session and renders its events.
 func (u *ui) runTurn(ctx context.Context, h *app, input string) {
+	if strings.TrimSpace(h.cfg.Model) == "" {
+		fmt.Fprintln(u.out, "\033[31mno model selected: use /models to choose one from a connected provider\033[0m")
+		return
+	}
 	turnCtx, done := u.beginTurn(ctx)
 	defer done()
 
@@ -254,6 +258,9 @@ func (u *ui) loop(ctx context.Context, h *app) error {
 	}()
 
 	u.help()
+	if strings.TrimSpace(h.cfg.Model) == "" {
+		fmt.Fprintln(u.out, "\033[33mno model selected: use /models to choose one from a connected provider\033[0m")
+	}
 	for {
 		line, ok := u.readLine("\n\033[1m›\033[0m ")
 		if !ok {

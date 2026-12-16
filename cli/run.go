@@ -125,7 +125,7 @@ Flags:
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if set["provider"] {
-		cfg.Provider = *provider
+		applyProviderFlag(&cfg, *provider, set["model"], set["base-url"], set["api-key"])
 	}
 	if set["model"] {
 		cfg.Model = *model
@@ -423,11 +423,42 @@ Flags:
 	return 0
 }
 
+func applyProviderFlag(cfg *Config, provider string, explicitModel, explicitBaseURL, explicitAPIKey bool) {
+	prev := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	next := strings.TrimSpace(provider)
+	changed := prev != strings.ToLower(next)
+	cfg.Provider = next
+	if !changed {
+		return
+	}
+	if !explicitModel {
+		cfg.Model = ""
+	}
+	if !explicitBaseURL {
+		if strings.EqualFold(next, "fireworks") {
+			if !isFireworks("", cfg.BaseURL) {
+				cfg.BaseURL = ""
+			}
+		} else if prev == "fireworks" || isFireworks("", cfg.BaseURL) {
+			cfg.BaseURL = ""
+		}
+	}
+	if !explicitAPIKey {
+		if strings.EqualFold(next, "fireworks") {
+			if key := fireworksAPIKey(); key != "" {
+				cfg.APIKey = key
+			}
+		} else if prev == "fireworks" && fireworksAPIKey() != "" && strings.TrimSpace(cfg.APIKey) == fireworksAPIKey() {
+			cfg.APIKey = ""
+		}
+	}
+}
+
 func printHarnessBanner(cfg Config, version string) {
 	fmt.Printf(`  Artemisia %s — offensive AppSec harness (web + mobile, whitebox/greybox)
   provider=%s model=%s dir=%s
   sessions=%s · rsi=%s · sandbox=%s · noise=%s · no database
-`, version, cfg.Provider, cfg.Model, cfg.WorkingDir, cfg.SessionsDir, cfg.RSIMode, cfg.Sandbox, cfg.Noise)
+`, version, cfg.Provider, modelName(cfg), cfg.WorkingDir, cfg.SessionsDir, cfg.RSIMode, cfg.Sandbox, cfg.Noise)
 }
 
 func resumableSession(dir, id string) bool {

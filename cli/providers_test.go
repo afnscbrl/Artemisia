@@ -47,6 +47,42 @@ func TestSwitchableProviderSwap(t *testing.T) {
 	}
 }
 
+func TestApplyProviderFlagFireworksResetsStaleConfig(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "fw-key")
+	cfg := Config{
+		Provider: "openai",
+		Model:    "deepseek-v4.1-flash",
+		BaseURL:  "https://opencode.ai/inference/go/v1",
+		APIKey:   "opencode-key",
+	}
+	applyProviderFlag(&cfg, "fireworks", false, false, false)
+	if cfg.Provider != "fireworks" {
+		t.Fatalf("provider = %q", cfg.Provider)
+	}
+	if cfg.Model != "" {
+		t.Fatalf("stale model kept: %q", cfg.Model)
+	}
+	if cfg.BaseURL != "" {
+		t.Fatalf("stale base URL kept: %q", cfg.BaseURL)
+	}
+	if cfg.APIKey != "fw-key" {
+		t.Fatalf("api key = %q, want FIREWORKS_API_KEY", cfg.APIKey)
+	}
+	provider, base, key := resolveProviderAuth(cfg)
+	if provider != "openai" || base != fireworksBaseURL || key != "fw-key" {
+		t.Fatalf("resolved provider=%q base=%q key=%q", provider, base, key)
+	}
+}
+
+func TestApplyProviderFlagLeavesExplicitValues(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "fw-key")
+	cfg := Config{Provider: "openai", Model: "old", BaseURL: "https://opencode.ai/inference/go/v1", APIKey: "old-key"}
+	applyProviderFlag(&cfg, "fireworks", true, true, true)
+	if cfg.Model != "old" || cfg.BaseURL != "https://opencode.ai/inference/go/v1" || cfg.APIKey != "old-key" {
+		t.Fatalf("explicit values were reset: %+v", cfg)
+	}
+}
+
 func TestResolveProviderAuthFireworks(t *testing.T) {
 	t.Setenv("FIREWORKS_API_KEY", "fw-env-key")
 	cfg := defaultConfig()

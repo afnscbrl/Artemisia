@@ -87,10 +87,21 @@ func (c Config) providerProfileNames() []string {
 
 func providerLabel(cfg Config) string {
 	p := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	model := strings.TrimSpace(cfg.Model)
 	if p == "" {
-		return cfg.Model
+		return model
 	}
-	return p + "/" + cfg.Model
+	if model == "" {
+		return p
+	}
+	return p + "/" + model
+}
+
+func modelName(cfg Config) string {
+	if model := strings.TrimSpace(cfg.Model); model != "" {
+		return model
+	}
+	return "(no model)"
 }
 
 func isFireworks(provider, baseURL string) bool {
