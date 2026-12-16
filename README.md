@@ -84,8 +84,10 @@ model, shell usage, toolset extension and network guidance are in
 # Pick one provider:
 export ANTHROPIC_API_KEY=...          # provider defaults to anthropic
 # or: export OPENAI_API_KEY=...
+# or: export FIREWORKS_API_KEY=...
 
 ./artemisia --model claude-sonnet-4-5     # interactive TUI / REPL
+./artemisia --provider fireworks           # no model yet; choose with /models
 ```
 
 On first run, include the authorized scope in your message. Ctrl-C interrupts the
@@ -95,11 +97,19 @@ Ctrl-D exits the plain REPL.
 ```bash
 ./artemisia --provider openai --model gpt-4o
 ./artemisia --provider openai --base-url https://api.deepseek.com/v1 --model deepseek-chat
+./artemisia --provider fireworks --base-url https://api.fireworks.ai/inference/v1
 ./artemisia --read-only --dir ./target-source          # audit only, no target writes/shell
 ./artemisia -p "map the auth endpoints of ./src" --yes  # one-shot, non-interactive
 ./artemisia --resume <session-id>
 ./artemisia --session <session-id>       # resumes if the transcript exists
 ```
+
+`--provider` can be used without `--model`: the harness starts with no model
+selected and tells you to run `/models` in the Chat tab (or the REPL) to fetch
+models from connected providers and choose one. When `--provider` changes the
+provider inherited from `artemisia.json`, stale configured model and base URL
+are discarded unless `--model`/`--base-url` are passed explicitly; switching to
+`fireworks` also uses `FIREWORKS_API_KEY` when set unless `--api-key` is given.
 
 The same commands work in the container: prefix them with
 `./scripts/container.sh` (see [Hardened container](#hardened-container)).
@@ -137,7 +147,7 @@ The same agent loop is observed through tabs:
 | **Agents** | planner + worker rows: status, current tool, findings, result; `−`/`+` changes the live worker limit under Goal |
 | **Ask** | pending worker approval requests in autonomous mode; select one and press `y`/`Enter` to allow or `n`/`d` to deny. The worker stays blocked until you answer — no timeout |
 | **Resolve** | blocked/failed intents; select one and press `Enter`/`r` to retry (re-dispatch next round) or `a` to accept as done |
-| **Graph** | separate Goal and Facts segments; `g` collapses/expands only the Goal intents (Facts stay visible), `↑/↓` selects, `Enter` opens the specific intent/fact |
+| **Graph** | separate Goal and Facts segments; `g` collapses/expands only the Goal intents (Facts stay visible), `↑/↓` selects (the viewport follows the selection), `Enter` opens the specific intent/fact, and `Ctrl+U`/`Ctrl+D` (or `Alt+↑`/`Alt+↓`) scroll the list |
 | **Endpoints** | every mapped endpoint: method, asset, path, auth, params and source location |
 | **Inputs** | direct and indirect inputs; select one and press `Enter` to open its source-to-sink flow |
 | **Findings** | vulnerabilities by severity/status, with location and endpoint; select and press `Enter` for a scrollable detail popup, `c` copies the full finding (all fields, not just the visible viewport) |
@@ -149,7 +159,11 @@ The same agent loop is observed through tabs:
 | **Activity** | tool/planner/RSI event log, newest first |
 
 Keys: `Tab`/`Shift+Tab` cycles, `1..9`/`0` jumps, `↑/↓` and `PgUp/PgDn` scroll,
-`Enter` sends, `Esc` cancels the running turn, `Ctrl+C` quits. In Chat, type
+`Ctrl+U`/`Ctrl+D` (or `Alt+↑`/`Alt+↓`) scroll half a page, and `Home`/`End`
+jump to top/bottom. A scrollbar appears at the right edge whenever content is
+taller than the viewport; detail popups also scroll with `↑/↓`, `PgUp/PgDn` and
+`Ctrl+U`/`Ctrl+D`. `Enter` sends, `Esc` cancels the running turn, `Ctrl+C`
+quits. In Chat, type
 `/auto <goal>` to start the planner/worker loop; the view switches to Agents and
 updates live. Other commands: `/auto-input [goal]` (input-focused planner/worker run), `/chat <prompt>` (parallel main-agent turn),
 `/models [filter]` (fetch models from every connected provider and pick one),
@@ -182,11 +196,13 @@ credentials and swap it in without restarting the session.
 
 `/models` queries the model catalog of each connected provider (`/models` on
 OpenAI-compatible endpoints, `/v1/models` on Anthropic-compatible endpoints, the
-OpenCode Go model list, and Fireworks' serverless catalog), opens a selectable
-list in the Chat tab, and switches provider profile + model on Enter. Type
-`/models <text>` to filter the list. The REPL accepts `/models` to list and
-`/models <number>` to select. Providers whose catalog cannot be fetched still
-offer their configured model.
+OpenCode Go model list, and Fireworks' serverless catalog
+`/v1/serverless/models?use_cases=coding`), opens a selectable list in the Chat
+tab, and switches provider profile + model on Enter. Type `/models <text>` to
+filter the list. The REPL accepts `/models` to list and `/models <number>` to
+select. Providers whose catalog cannot be fetched still offer their configured
+model. If the session started without a model (`--provider` without `--model`),
+the Chat tab shows a hint and you can pick the first model with `/models`.
 
 `/pause` cancels the active turn; for an autonomous run it marks
 `orchestration.json` as paused and prints the session id. `/resume <id>` reloads
@@ -288,10 +304,10 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 
 | Setting | Flag | Environment |
 | --- | --- | --- |
-| Wire format | `--provider` | `ARTEMISIA_LLM_PROVIDER` |
-| Model | `--model` | `ARTEMISIA_LLM_MODEL` |
+| Provider / wire format | `--provider` (`anthropic`, `openai`, `openai-responses`, `fireworks`, `codex`) | `ARTEMISIA_LLM_PROVIDER` |
+| Model (optional; choose with `/models`) | `--model` | `ARTEMISIA_LLM_MODEL` |
 | API base URL | `--base-url` | `ARTEMISIA_LLM_BASE_URL` |
-| API key | `--api-key` | `ARTEMISIA_LLM_API_KEY` (or the provider's own env) |
+| API key | `--api-key` | `ARTEMISIA_LLM_API_KEY` (or `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `FIREWORKS_API_KEY` / `OPENCODE_API_KEY`) |
 | Target proxy | `--proxy` | `ARTEMISIA_PROXY` |
 | PoC payload policy | `--poc-guard` | `ARTEMISIA_POC_GUARD` |
 | OAST receiver | `--oast` / `--oast-url` / `--oast-listen` | `ARTEMISIA_OAST*` |
@@ -323,13 +339,16 @@ Flags override `artemisia.json` and environment variables. A ready example is in
 
 ### Fireworks AI
 
-Set `FIREWORKS_API_KEY` and use `--provider fireworks --model
-accounts/fireworks/models/<model>`. `fireworks` selects the OpenAI-compatible
-wire format and defaults the base URL to
-`https://api.fireworks.ai/inference/v1`; `--provider openai --base-url
-https://api.fireworks.ai/inference/v1` is also accepted and picks up
-`FIREWORKS_API_KEY` automatically. An explicit `--api-key` or
-`ARTEMISIA_LLM_API_KEY` takes precedence.
+Set `FIREWORKS_API_KEY` and start with `--provider fireworks` (optionally with
+`--model accounts/fireworks/models/<model>`). `fireworks` selects the
+OpenAI-compatible wire format and defaults the base URL to
+`https://api.fireworks.ai/inference/v1`. If you omit `--model`, run `/models`
+and pick a model from the Fireworks catalog (or another connected provider).
+Passing `--provider fireworks` uses `FIREWORKS_API_KEY` unless `--api-key` is
+given explicitly, and replaces inherited model/base URL values from a different
+provider's config. The equivalent `--provider openai --base-url
+https://api.fireworks.ai/inference/v1` form is also accepted and picks up
+`FIREWORKS_API_KEY` when no other API key is configured.
 
 ### Codex (ChatGPT Plus/Pro) and Daybreak
 

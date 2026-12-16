@@ -51,7 +51,7 @@ location and `--read-only` keeps reports in `<session>/reports/` instead.
 | --- | --- |
 | `cmd/artemisia` | Process entry point; version injected via `-ldflags -X main.version`. |
 | `config` | `BaseDir()`: anchors `artemisia.json`/`skills` next to the executable (or the CWD for `go run`). |
-| `cli` | The harness: flag parsing, session assembly, TUI/REPL, custom tools (HttpRequest, RecordFinding, RecordContext, endpoint/input mapping), orchestrator wiring, RSI runtime. |
+| `cli` | The harness: flag parsing, provider/model discovery and switching (`providers.go`, `models.go`), session assembly, TUI/REPL (scrollbar and `Ctrl+U`/`Ctrl+D`/`Home`/`End` scrolling), custom tools (HttpRequest, RecordFinding, RecordContext, endpoint/input mapping), orchestrator wiring, RSI runtime. |
 | `guardrails` | The code-enforced safety layer: egress allowlist + local proxy, path/port/deny scope rules, configurable PoC guard, command parser/policy, path policy, bubblewrap sandbox, environment scrubbing, strict egress. |
 | `oast` | Local out-of-band HTTP callback receiver with correlation tokens and an append-only event log. |
 | `orchestrator` | Planner/worker loop with a JSON state artifact, live worker limit, resume. |
@@ -64,7 +64,9 @@ Artemisia is the AppSec domain layer on top of it.
 
 ## 3. Session assembly (`cli/session.go`)
 
-`newHarness` resolves the provider and calls `newHarnessWithProvider`, which:
+`newHarness` resolves the provider and calls `newHarnessWithProvider` (the
+model may be empty until chosen with `/models`; `/provider`, `/model` and
+`/models` swap the backing provider at runtime), which:
 
 1. Reconciles the session target (`target.json`): if the session id was last
    used with another working directory, the previous engagement state
@@ -82,6 +84,18 @@ Artemisia is the AppSec domain layer on top of it.
    Read/Write/Edit/Glob/Grep → `pathGuard`).
 7. Creates the `agentcore.Session` with the AppSec system prompt, the runtime
    environment block, and the source-first directive.
+
+Provider/model selection (`cli/providers.go`, `cli/models.go`): `--provider`
+accepts `anthropic`, `openai`, `openai-responses`, `fireworks` and `codex`.
+`fireworks` is an alias for the OpenAI wire format with base URL
+`https://api.fireworks.ai/inference/v1` and credential `FIREWORKS_API_KEY`;
+switching provider via the flag clears stale model/base URL inherited from a
+different provider unless `--model`/`--base-url` are explicit, and applies
+`FIREWORKS_API_KEY` for `fireworks` when set and `--api-key` is not explicit.
+`/models` discovers models from connected profiles/endpoints (`/models`,
+`/v1/models`, the OpenCode Go catalog, and Fireworks' serverless catalog),
+falls back to each provider's configured model when discovery fails, and swaps
+provider + model without restarting the session.
 
 ## 4. Tool layer
 

@@ -17,6 +17,10 @@ own scope, egress, command and filesystem policies inside it.
 export ANTHROPIC_API_KEY=...
 ./scripts/container.sh
 
+# Fireworks AI (pick the model later with /models)
+export FIREWORKS_API_KEY=...
+./scripts/container.sh --provider fireworks
+
 # one-shot against a target copy, with mutations allowed
 ARTEMISIA_WORK_DIR=$PWD/target ./scripts/container.sh -p "map the auth endpoints" --yes
 
@@ -252,13 +256,19 @@ Per-finding Markdown reports default to `/work/artemisia/findings`. Use
 
 | Variable | Purpose |
 | --- | --- |
-| `ARTEMISIA_LLM_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `FIREWORKS_API_KEY` | model credentials (runtime only) |
-| `ARTEMISIA_LLM_PROVIDER`, `ARTEMISIA_LLM_MODEL`, `ARTEMISIA_LLM_BASE_URL` | provider selection |
+| `ARTEMISIA_LLM_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `FIREWORKS_API_KEY`, `OPENCODE_API_KEY` | model credentials (runtime only) |
+| `ARTEMISIA_LLM_PROVIDER`, `ARTEMISIA_LLM_MODEL`, `ARTEMISIA_LLM_BASE_URL` | provider selection (`fireworks` maps to the OpenAI-compatible Fireworks endpoint; the model is optional until chosen with `/models`) |
 | `ARTEMISIA_PROXY`, `ARTEMISIA_PROXY_CA`, `ARTEMISIA_LLM_PROXY` | target/LLM proxies |
 | `ARTEMISIA_SCOPE`, `ARTEMISIA_ALLOW_EGRESS` | authorized target scope |
 | `ARTEMISIA_PERMISSION` | `default`, `plan` (read-only) or `bypass` |
 | `ARTEMISIA_SANDBOX` | `auto` (default), `on`, `off` |
 | `ARTEMISIA_NOISE_PROFILE` | request pacing |
+
+In the TUI/REPL, `/models` fetches the catalogs of connected providers
+(OpenAI-compatible `/models`, Anthropic `/v1/models`, OpenCode Go and Fireworks
+serverless) and lets you choose a provider/model without restarting the session.
+`--provider` can be used without `--model`; the harness waits for a `/models`
+selection before sending model requests.
 
 Build-time overrides are also available: `ARTEMISIA_VERSION`,
 `ARTEMISIA_EXTRA_PACKAGES`, `ARTEMISIA_IMAGE`, `ARTEMISIA_WORK_DIR`,
