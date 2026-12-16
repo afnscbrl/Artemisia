@@ -312,6 +312,16 @@ Flags override `artemisia.json` and environment variables. A ready example is in
   Console one while your key/model is Go: switch to `/inference/go/v1` (or add
   balance).
 
+### Fireworks AI
+
+Set `FIREWORKS_API_KEY` and use `--provider fireworks --model
+accounts/fireworks/models/<model>`. `fireworks` selects the OpenAI-compatible
+wire format and defaults the base URL to
+`https://api.fireworks.ai/inference/v1`; `--provider openai --base-url
+https://api.fireworks.ai/inference/v1` is also accepted and picks up
+`FIREWORKS_API_KEY` automatically. An explicit `--api-key` or
+`ARTEMISIA_LLM_API_KEY` takes precedence.
+
 ### Codex (ChatGPT Plus/Pro) and Daybreak
 
 - **Login:** `artemisia --codex-login` runs the ChatGPT OAuth flow (it prints a

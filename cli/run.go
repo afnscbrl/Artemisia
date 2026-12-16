@@ -38,10 +38,10 @@ Flags:
 		fs.PrintDefaults()
 	}
 
-	provider := fs.String("provider", "", "LLM wire format: anthropic | openai | openai-responses")
-	model := fs.String("model", "", "model id (e.g. claude-sonnet-4-5, gpt-4o)")
+	provider := fs.String("provider", "", "LLM wire format: anthropic | openai | openai-responses | fireworks | codex")
+	model := fs.String("model", "", "model id (e.g. claude-sonnet-4-5, gpt-4o, accounts/fireworks/models/...)")
 	baseURL := fs.String("base-url", "", "override the provider API base URL")
-	apiKey := fs.String("api-key", "", "API key (else ARTEMISIA_LLM_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY)")
+	apiKey := fs.String("api-key", "", "API key (else ARTEMISIA_LLM_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / FIREWORKS_API_KEY)")
 	configPath := fs.String("config", "", "path to artemisia.json (optional)")
 	workDir := fs.String("dir", "", "working directory for tools (default: current directory)")
 	sessionsDir := fs.String("sessions", "", "session/artifact directory (default: ~/.artemisia/sessions)")

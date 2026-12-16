@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/afnscbrl/Norma/llm"
 )
+
+const fireworksBaseURL = "https://api.fireworks.ai/inference/v1"
 
 // ProviderProfile is a named LLM access preset switchable at runtime.
 type ProviderProfile struct {
@@ -59,6 +62,14 @@ func (c Config) providerProfiles() map[string]ProviderProfile {
 		if strings.TrimSpace(p.APIKey) == "" {
 			p.APIKey = c.APIKey
 		}
+		if isFireworks(p.Provider, p.BaseURL) {
+			if strings.TrimSpace(p.BaseURL) == "" {
+				p.BaseURL = fireworksBaseURL
+			}
+			if strings.TrimSpace(p.APIKey) == "" {
+				p.APIKey = fireworksAPIKey()
+			}
+		}
 		profiles[name] = p
 	}
 	return profiles
@@ -82,14 +93,41 @@ func providerLabel(cfg Config) string {
 	return p + "/" + cfg.Model
 }
 
+func isFireworks(provider, baseURL string) bool {
+	return strings.EqualFold(strings.TrimSpace(provider), "fireworks") ||
+		strings.Contains(strings.ToLower(baseURL), "fireworks.ai")
+}
+
+func fireworksAPIKey() string {
+	return strings.TrimSpace(os.Getenv("FIREWORKS_API_KEY"))
+}
+
+func resolveProviderAuth(cfg Config) (providerName, baseURL, apiKey string) {
+	providerName = strings.ToLower(strings.TrimSpace(cfg.Provider))
+	baseURL = strings.TrimSpace(cfg.BaseURL)
+	apiKey = strings.TrimSpace(cfg.APIKey)
+	if providerName == "" {
+		providerName = string(llm.FormatAnthropic)
+	}
+	if isFireworks(providerName, baseURL) {
+		if providerName == "fireworks" {
+			providerName = string(llm.FormatOpenAI)
+		}
+		if baseURL == "" {
+			baseURL = fireworksBaseURL
+		}
+		if apiKey == "" {
+			apiKey = fireworksAPIKey()
+		}
+	}
+	return providerName, baseURL, apiKey
+}
+
 // buildProvider creates the underlying LLM provider from cfg: the Codex
 // ChatGPT backend, or an OpenAI/Anthropic wire format with the custom client
 // needed for OpenCode headers and the Daybreak access program.
 func buildProvider(cfg Config, sessionID string) (llm.Provider, error) {
-	providerName := strings.ToLower(strings.TrimSpace(cfg.Provider))
-	if providerName == "" {
-		providerName = string(llm.FormatAnthropic)
-	}
+	providerName, baseURL, apiKey := resolveProviderAuth(cfg)
 	var (
 		prov llm.Provider
 		err  error
@@ -100,17 +138,17 @@ func buildProvider(cfg Config, sessionID string) (llm.Provider, error) {
 		provCfg := llm.Config{
 			Format:  llm.Format(providerName),
 			Model:   cfg.Model,
-			BaseURL: cfg.BaseURL,
-			APIKey:  cfg.APIKey,
+			BaseURL: baseURL,
+			APIKey:  apiKey,
 			Proxy:   cfg.LLMProxy,
 		}
 		program := normalizeCyberProgram(cfg.CyberAccessProgram)
 		isResponses := providerName == string(llm.FormatOpenAIResponses)
-		isOpenCode := strings.Contains(strings.ToLower(cfg.BaseURL), "opencode.ai")
+		isOpenCode := strings.Contains(strings.ToLower(baseURL), "opencode.ai")
 		if isOpenCode || (isResponses && program != "") {
 			var client *http.Client
 			if isOpenCode {
-				client = modelHTTPClient(cfg.BaseURL, cfg.LLMProxy, sessionID)
+				client = modelHTTPClient(baseURL, cfg.LLMProxy, sessionID)
 			} else {
 				client = &http.Client{Transport: transportWithProxy(cfg.LLMProxy)}
 			}

@@ -252,7 +252,7 @@ Per-finding Markdown reports default to `/work/artemisia/findings`. Use
 
 | Variable | Purpose |
 | --- | --- |
-| `ARTEMISIA_LLM_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | model credentials (runtime only) |
+| `ARTEMISIA_LLM_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `FIREWORKS_API_KEY` | model credentials (runtime only) |
 | `ARTEMISIA_LLM_PROVIDER`, `ARTEMISIA_LLM_MODEL`, `ARTEMISIA_LLM_BASE_URL` | provider selection |
 | `ARTEMISIA_PROXY`, `ARTEMISIA_PROXY_CA`, `ARTEMISIA_LLM_PROXY` | target/LLM proxies |
 | `ARTEMISIA_SCOPE`, `ARTEMISIA_ALLOW_EGRESS` | authorized target scope |

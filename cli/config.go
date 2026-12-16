@@ -265,6 +265,9 @@ func applyEnv(cfg *Config) {
 	set(&cfg.Model, "ARTEMISIA_LLM_MODEL", "ARTEMISIA_MODEL")
 	set(&cfg.BaseURL, "ARTEMISIA_LLM_BASE_URL", "ARTEMISIA_BASE_URL")
 	set(&cfg.APIKey, "ARTEMISIA_LLM_API_KEY")
+	if strings.TrimSpace(cfg.APIKey) == "" && isFireworks(cfg.Provider, cfg.BaseURL) {
+		set(&cfg.APIKey, "FIREWORKS_API_KEY")
+	}
 	set(&cfg.SessionsDir, "ARTEMISIA_SESSIONS_DIR")
 	set(&cfg.SkillsDir, "ARTEMISIA_SKILL_DIR")
 	set(&cfg.FindingsDir, "ARTEMISIA_FINDINGS_DIR")

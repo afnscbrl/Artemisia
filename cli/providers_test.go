@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"iter"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -42,6 +44,70 @@ func TestSwitchableProviderSwap(t *testing.T) {
 	}
 	if sp.Label() != "b" {
 		t.Fatalf("label = %q", sp.Label())
+	}
+}
+
+func TestResolveProviderAuthFireworks(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "fw-env-key")
+	cfg := defaultConfig()
+	cfg.Provider = "fireworks"
+	cfg.Model = "accounts/fireworks/models/test"
+	provider, base, key := resolveProviderAuth(cfg)
+	if provider != "openai" || base != fireworksBaseURL || key != "fw-env-key" {
+		t.Fatalf("provider=%q base=%q key=%q", provider, base, key)
+	}
+
+	cfg.Provider = "openai"
+	cfg.BaseURL = fireworksBaseURL
+	cfg.APIKey = "explicit-key"
+	provider, base, key = resolveProviderAuth(cfg)
+	if provider != "openai" || base != fireworksBaseURL || key != "explicit-key" {
+		t.Fatalf("explicit key: provider=%q base=%q key=%q", provider, base, key)
+	}
+}
+
+func TestBuildProviderFireworksSendsBearerKey(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "fw-test-key")
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer srv.Close()
+
+	cfg := defaultConfig()
+	cfg.Provider = "fireworks"
+	cfg.Model = "accounts/fireworks/models/test"
+	cfg.BaseURL = srv.URL
+	prov, err := buildProvider(cfg, "sess")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _, _, err := prov.Complete(context.Background(), llm.CompletionRequest{Messages: []llm.Message{llm.UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer fw-test-key" {
+		t.Fatalf("authorization = %q", gotAuth)
+	}
+	if !strings.HasSuffix(gotPath, "/chat/completions") {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if len(msg.Content) == 0 {
+		t.Fatalf("empty response: %+v", msg)
+	}
+}
+
+func TestApplyEnvFireworksAPIKey(t *testing.T) {
+	t.Setenv("ARTEMISIA_LLM_API_KEY", "")
+	t.Setenv("FIREWORKS_API_KEY", "fw-env-key")
+	cfg := defaultConfig()
+	cfg.Provider = "fireworks"
+	applyEnv(&cfg)
+	if cfg.APIKey != "fw-env-key" {
+		t.Fatalf("api key = %q", cfg.APIKey)
 	}
 }
 
