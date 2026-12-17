@@ -298,6 +298,44 @@ func TestTUIGraphScrollingRevealsSelectionAndScrollbar(t *testing.T) {
 	}
 }
 
+func TestTUIFindingsScrollingRevealsSelectionAndScrollbar(t *testing.T) {
+	m, h := newTestTUI(t)
+	defer h.Close()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
+	for i := 0; i < 25; i++ {
+		if _, err := h.findings.add(Finding{
+			Title: fmt.Sprintf("Finding %02d", i), Severity: "low", Status: "pending",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.snapshot()
+	m.setTab(tabFindings)
+	for i := 0; i < 24; i++ {
+		m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	view := m.View()
+	if !strings.Contains(view, "Finding 24") {
+		t.Fatalf("selected finding below the fold was not revealed:\n%s", view)
+	}
+	if m.viewport.YOffset == 0 {
+		t.Fatal("finding selection did not scroll the viewport")
+	}
+	if !strings.Contains(view, "█") && !strings.Contains(view, "│") {
+		t.Fatalf("scrollbar not rendered:\n%s", view)
+	}
+
+	m.viewport.GotoTop()
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	if m.viewport.YOffset == 0 {
+		t.Fatal("ctrl+d did not scroll the findings viewport")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	if m.viewport.YOffset != 0 {
+		t.Fatalf("home did not return to top: offset=%d", m.viewport.YOffset)
+	}
+}
+
 func TestTUIFindingDetailsPopupAndScroll(t *testing.T) {
 	m, h := newTestTUI(t)
 	defer h.Close()

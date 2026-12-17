@@ -293,6 +293,7 @@ type tuiModel struct {
 
 	findings      []Finding
 	findingCursor int
+	findingReveal bool
 	lessons       []rsi.Lesson
 	orch          orchestrator.State
 	hasOrch       bool
@@ -730,12 +731,14 @@ func (m *tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.findingCursor > 0 {
 				m.findingCursor--
 			}
+			m.findingReveal = true
 			m.refreshViewport()
 			return m, nil
 		case "down", "j":
 			if m.findingCursor < len(items)-1 {
 				m.findingCursor++
 			}
+			m.findingReveal = true
 			m.refreshViewport()
 			return m, nil
 		case "enter":
@@ -1887,7 +1890,30 @@ func (m *tuiModel) refreshViewport() {
 		if line := graphSelectedLine(content); line >= 0 {
 			m.ensureViewportLineVisible(line)
 		}
+	} else if m.active == tabFindings && m.findingReveal {
+		m.findingReveal = false
+		if line := m.findingSelectedLine(); line >= 0 {
+			m.ensureViewportLineVisible(line)
+		}
 	}
+}
+
+// findingSelectedLine returns the rendered content line of the selected row in
+// renderFindings (heading, blank line, column header and separator precede the
+// rows). Returns -1 when there is nothing to select.
+func (m *tuiModel) findingSelectedLine() int {
+	n := len(m.findings)
+	if n == 0 {
+		return -1
+	}
+	cursor := m.findingCursor
+	if cursor >= n {
+		cursor = n - 1
+	}
+	if cursor < 0 {
+		cursor = 0
+	}
+	return 4 + cursor
 }
 
 func (m *tuiModel) ensureViewportLineVisible(line int) {
