@@ -444,6 +444,7 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 	for i := range tools {
 		tools[i] = guardrails.Wrap(tools[i], policy, sandbox)
 		tools[i] = wrapCoverageRead(tools[i], coverage)
+		tools[i] = wrapIgnoreArtifacts(tools[i], cfg.WorkingDir)
 	}
 
 	contextPath := filepath.Join(sessionDir, "context.md")

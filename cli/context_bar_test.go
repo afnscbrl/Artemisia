@@ -56,7 +56,7 @@ func TestGraphTabShowsPlannerGaugeOnly(t *testing.T) {
 	defer h.Close()
 
 	m.hasOrch = true
-	m.orch = orchestrator.State{Goal: "goal", Status: "running", PlannerContextTokens: 50000}
+	m.orch = orchestrator.State{Goal: "goal", Status: "running", PlannerContextTokens: 100000}
 	m.setTab(tabGraph)
 	view := m.View()
 	if !strings.Contains(view, "Context window · planner") {

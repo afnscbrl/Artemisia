@@ -120,6 +120,7 @@ var skipSourceDirs = map[string]bool{
 	".git": true, "node_modules": true, "vendor": true, "dist": true, "build": true,
 	"target": true, ".next": true, ".venv": true, "venv": true, "__pycache__": true,
 	"pods": true, ".gradle": true, ".idea": true, ".vscode": true, "coverage": true,
+	artifactsDirName: true,
 }
 
 // detectSource reports whether a source tree or mobile package is available at
