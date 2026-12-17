@@ -95,8 +95,8 @@ func defaultConfig() Config {
 	}
 	return Config{
 		Provider:         "anthropic",
-		MaxTurns:         100,
-		ContextWindow:    200000,
+		MaxTurns:         80,
+		ContextWindow:    400000,
 		SessionsDir:      filepath.Join(home, ".artemisia", "sessions"),
 		SkillsDir:        filepath.Join(config.BaseDir(), "skills"),
 		WebSearchBackend: "ddgs",
