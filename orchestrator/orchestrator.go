@@ -445,6 +445,21 @@ func (o *Orchestrator) State() State {
 	return *o.state
 }
 
+// Snapshot returns a deep copy of the current state, safe for concurrent reads
+// while the run is active.
+func (o *Orchestrator) Snapshot() State {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st := *o.state
+	st.Intents = append([]Intent(nil), o.state.Intents...)
+	for i := range st.Intents {
+		st.Intents[i].FindingIDs = append([]string(nil), st.Intents[i].FindingIDs...)
+		st.Intents[i].InputIDs = append([]string(nil), st.Intents[i].InputIDs...)
+	}
+	st.Facts = append([]string(nil), o.state.Facts...)
+	return st
+}
+
 // MaxWorkers returns the current concurrency limit for running intents.
 func (o *Orchestrator) MaxWorkers() int {
 	n := int(o.workerLimit.Load())

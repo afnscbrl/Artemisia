@@ -64,6 +64,12 @@ type app struct {
 	activeOrch   *orchestrator.Orchestrator
 	pausePending bool
 	autoWorkers  int
+	// autoActive/autoGoal/autoFocus describe the run owned by runAutoCore. They
+	// cover the bootstrap recon phase, before the orchestrator is attached, so
+	// /chat can answer questions about an auto run while it is still starting.
+	autoActive bool
+	autoGoal   string
+	autoFocus  bool
 	// pendingSteer buffers operator messages typed before the orchestrator is
 	// attached (e.g. while the bootstrap recon worker runs). They are flushed
 	// into the orchestrator as soon as it attaches.
@@ -108,6 +114,107 @@ func (h *app) ChatContextTokens() int {
 		return 0
 	}
 	return compaction.EstimateTokens(llm.MessagesForAPI(h.sess.Messages())) * 4 / 3
+}
+
+// beginAutoRun records the autonomous run starting up (including the bootstrap
+// recon worker, before the orchestrator is attached) so the main chat can read
+// its state.
+func (h *app) beginAutoRun(goal string, inputFocus bool) {
+	if h == nil {
+		return
+	}
+	h.orchMu.Lock()
+	h.autoActive = true
+	h.autoGoal = strings.TrimSpace(goal)
+	h.autoFocus = inputFocus
+	h.orchMu.Unlock()
+}
+
+func (h *app) endAutoRun() {
+	if h == nil {
+		return
+	}
+	h.orchMu.Lock()
+	h.autoActive = false
+	h.autoGoal = ""
+	h.autoFocus = false
+	h.orchMu.Unlock()
+}
+
+// autoRunActive reports whether the autonomous loop is currently running.
+func (h *app) autoRunActive() bool {
+	if h == nil {
+		return false
+	}
+	h.orchMu.Lock()
+	defer h.orchMu.Unlock()
+	return h.autoActive || h.activeOrch != nil
+}
+
+// OrchestrationState returns the autonomous test state for this session. While
+// a run is attached it returns a live snapshot (even with intents still pending
+// or running); after the run it falls back to the persisted orchestration.json.
+func (h *app) OrchestrationState() (orchestrator.State, bool) {
+	if h == nil {
+		return orchestrator.State{}, false
+	}
+	h.orchMu.Lock()
+	active := h.activeOrch
+	running := h.autoActive
+	goal := h.autoGoal
+	focus := h.autoFocus
+	h.orchMu.Unlock()
+	if active != nil {
+		return active.Snapshot(), true
+	}
+	if running {
+		if st, ok := loadOrchestration(h.dir); ok && st.Goal == goal && st.Status == orchestrator.StatusRunning {
+			return st, true
+		}
+		return orchestrator.State{
+			Goal:       goal,
+			Status:     orchestrator.StatusRunning,
+			Reason:     "starting up (bootstrap recon in progress)",
+			InputFocus: focus,
+		}, true
+	}
+	return loadOrchestration(h.dir)
+}
+
+// autoRunReminder tells the main chat that an autonomous test run exists in
+// this session and which session tools answer questions about it.
+func (h *app) autoRunReminder() string {
+	st, ok := h.OrchestrationState()
+	if !ok {
+		return ""
+	}
+	active := h.autoRunActive()
+	status := strings.TrimSpace(st.Status)
+	if status == "" {
+		status = orchestrator.StatusRunning
+	}
+	counts := map[string]int{}
+	for _, in := range st.Intents {
+		counts[strings.ToLower(strings.TrimSpace(in.Status))]++
+	}
+	goal := truncate(strings.TrimSpace(st.Goal), 240)
+	if goal == "" {
+		goal = "(no goal recorded)"
+	}
+	phase := "has run"
+	if active {
+		phase = "is active"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Autonomous test session\nAn autonomous test run %s in this session: goal=%q status=%s round=%d intents=%d (done=%d running=%d pending=%d blocked=%d failed=%d).\n",
+		phase, goal, status, st.Round, len(st.Intents),
+		counts[orchestrator.StatusDone], counts[orchestrator.StatusRunning], counts[orchestrator.StatusPending],
+		counts[orchestrator.StatusBlocked], counts[orchestrator.StatusFailed])
+	if active {
+		b.WriteString("The run may still be unfinished; these values are live. ")
+	}
+	b.WriteString("When the operator asks about the test, its goal, progress, intents, findings, inputs or endpoints, do not guess: call ListIntents for the live goal/facts/intents, ListFindings for findings, and ListInputs/ListEndpoints for the mapped surface, then answer from that session data.")
+	return b.String()
 }
 
 // AutoWorkers returns the configured concurrent-worker limit.
@@ -441,12 +548,6 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 	mcpRT, mcpTools := loadMCP(cfg.MCPServers, mcpEnv)
 	tools = append(tools, mcpTools...)
 
-	for i := range tools {
-		tools[i] = guardrails.Wrap(tools[i], policy, sandbox)
-		tools[i] = wrapCoverageRead(tools[i], coverage)
-		tools[i] = wrapIgnoreArtifacts(tools[i], cfg.WorkingDir)
-	}
-
 	contextPath := filepath.Join(sessionDir, "context.md")
 	ctxText := strings.TrimSpace(cfg.Context)
 	if ctxText == "" {
@@ -454,6 +555,23 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 			ctxText = strings.TrimSpace(string(b))
 		}
 	}
+
+	h := &app{
+		cfg: cfg, prov: prov, swapper: sp, skills: skills, skillHub: skillHub,
+		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, roles: roles, oast: oastSrv, rsi: rt, policy: policy, proxy: proxy,
+		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
+		context: ctxText, contextPath: contextPath,
+		targetReset: targetReset,
+		autoWorkers: normalizedWorkers(cfg.AutoWorkers),
+	}
+	tools = append(tools, newListIntentsTool(h))
+
+	for i := range tools {
+		tools[i] = guardrails.Wrap(tools[i], policy, sandbox)
+		tools[i] = wrapCoverageRead(tools[i], coverage)
+		tools[i] = wrapIgnoreArtifacts(tools[i], cfg.WorkingDir)
+	}
+
 	mode, canUse := permissionSetup(cfg.Permission, cb.canUse)
 
 	sess := agentcore.NewSession(agentcore.Options{
@@ -481,11 +599,14 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 		DisableBackgroundTasks: true,
 		BashEnv:                guardrails.ScrubEnv(policy.SandboxHome, policy.SandboxTmp, policy.ProxyURL, cfg.ProxyCA),
 		SystemReminderFunc: func() string {
-			parts := make([]string, 0, 2)
+			parts := make([]string, 0, 3)
 			if r := rt.Reminder(); strings.TrimSpace(r) != "" {
 				parts = append(parts, r)
 			}
 			if r := skillHub.Reminder(); strings.TrimSpace(r) != "" {
+				parts = append(parts, r)
+			}
+			if r := h.autoRunReminder(); strings.TrimSpace(r) != "" {
 				parts = append(parts, r)
 			}
 			return strings.Join(parts, "\n\n")
@@ -498,15 +619,8 @@ func newHarnessWithProvider(cfg Config, sessionID string, resume bool, cb callba
 			return nil, fmt.Errorf("resume session %s: %w", sessionID, err)
 		}
 	}
-
-	return &app{
-		cfg: cfg, sess: sess, prov: prov, swapper: sp, skills: skills, skillHub: skillHub,
-		mcp: mcpRT, mcpTools: mcpTools, findings: findings, surface: surface, coverage: coverage, roles: roles, oast: oastSrv, rsi: rt, policy: policy, proxy: proxy,
-		sandbox: sandbox, sessionID: sessionID, dir: sessionDir,
-		context: ctxText, contextPath: contextPath,
-		targetReset: targetReset,
-		autoWorkers: normalizedWorkers(cfg.AutoWorkers),
-	}, nil
+	h.sess = sess
+	return h, nil
 }
 
 func (h *app) Close() error {

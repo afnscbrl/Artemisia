@@ -312,6 +312,8 @@ func engagementScope(cfg Config) string {
 // The REPL and the TUI share it. When ask is non-nil, worker guardrail requests
 // are routed to the operator and the worker blocks until they answer.
 func runAutoCore(ctx context.Context, h *app, goal string, mode permission.Mode, inputFocus bool, ask func(context.Context, string, string) bool, onEvent func(orchestrator.Event)) (orchestrator.State, error) {
+	h.beginAutoRun(goal, inputFocus)
+	defer h.endAutoRun()
 	runID := h.sessionID + "-auto"
 	memory := &autoMemory{rt: h.rsi, runID: rsi.AnonymizeSession(runID)}
 	policy := h.workerPolicy(ask)

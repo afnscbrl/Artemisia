@@ -131,6 +131,7 @@ TUI also prints the active id on exit so it can be passed back to either flag.
 | Scanners | Opt-in `--scanners nuclei,ffuf,sqlmap,semgrep,gitleaks` → `RunScanner`, `ImportScan`, `ListScanResults` |
 | Browser flows | `Skill(playwright-cli)` |
 | Findings | `RecordFinding` / `ListFindings` → JSONL store + one Markdown report per finding |
+| Auto run state | `ListIntents` → live/saved goal, status, facts and intents (for `/chat` questions about the test) |
 | RSI | `SearchLessons` (relevant lessons for the current intent) / `ListLessons` → evidence-gated memory |
 | Surface mapping | `RecordEndpoint` / `RecordInput` (direct + indirect, source-to-sink flow) / `UpdateInputStatus` → Endpoints and Inputs tabs |
 | Sessions | JSONL transcript + resume; `/sessions`, `/session`, `/pause`, `/resume <id>` |
@@ -267,6 +268,10 @@ graph server.
   with the autonomous loop and is **not** sent to the planner; it has its own
   running/cancel state (`esc` cancels it first). Its messages are visually
   labeled `chat` in the log. Outside `/auto` it behaves like a normal prompt.
+  While an auto run is active or after it finished, the main agent can read the
+  session's test state (`ListIntents` for goal/status/facts/intents,
+  `ListFindings`, `ListInputs`, `ListEndpoints`) to answer questions about the
+  test, its progress and findings — even before the run finishes.
 - **Exhaustive coverage budgets:** after the recon worker fills the context, the
   run's round count and **total** intent budget are only starting estimates sized
   from the target (source files/bytes, mobile package, recon context).

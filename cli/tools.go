@@ -683,6 +683,65 @@ func newListFindingsTool(store *findingStore) tool.CoreTool {
 	})
 }
 
+func newListIntentsTool(h *app) tool.CoreTool {
+	return tool.Build(tool.Spec{
+		Name:        "ListIntents",
+		Description: "Lists the autonomous test run state for this session: goal, status, round, facts and every intent (summary, status, result, finding/input IDs). Returns the live state while the run is active (even unfinished) and the saved state after it finished. Use it to answer operator questions about the test, its goal, progress and intents; combine it with ListFindings, ListInputs and ListEndpoints.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"status":    map[string]any{"type": "string", "description": "Optional intent status filter: pending, running, done, blocked or failed."},
+				"intent_id": map[string]any{"type": "string", "description": "Optional intent id to inspect a single intent."},
+			},
+		},
+		ReadOnly:   func(json.RawMessage) bool { return true },
+		Concurrent: func(json.RawMessage) bool { return true },
+		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
+			return permission.Allowed()
+		},
+		Run: func(_ context.Context, raw json.RawMessage, _ *tool.ToolContext) (tool.Result, error) {
+			var in struct {
+				Status   string `json:"status"`
+				IntentID string `json:"intent_id"`
+			}
+			_ = json.Unmarshal(raw, &in)
+			st, ok := h.OrchestrationState()
+			if !ok {
+				return tool.Text("No autonomous test run has been started in this session yet. Start one with /auto <goal>."), nil
+			}
+			if id := strings.TrimSpace(in.IntentID); id != "" {
+				for _, intent := range st.Intents {
+					if intent.ID == id {
+						b, err := json.MarshalIndent(intent, "", "  ")
+						if err != nil {
+							return tool.Errorf(err.Error()), nil
+						}
+						return tool.Text(string(b)), nil
+					}
+				}
+				return tool.Errorf(fmt.Sprintf("intent %q not found: call ListIntents without filters to see every intent", id)), nil
+			}
+			if status := strings.ToLower(strings.TrimSpace(in.Status)); status != "" {
+				filtered := st.Intents[:0]
+				for _, intent := range st.Intents {
+					if strings.ToLower(strings.TrimSpace(intent.Status)) == status {
+						filtered = append(filtered, intent)
+					}
+				}
+				if len(filtered) == 0 {
+					return tool.Text(fmt.Sprintf("No intents with status %q; the run has %d intent(s).", status, len(st.Intents))), nil
+				}
+				st.Intents = filtered
+			}
+			b, err := json.MarshalIndent(st, "", "  ")
+			if err != nil {
+				return tool.Errorf(err.Error()), nil
+			}
+			return tool.Text(string(b)), nil
+		},
+	})
+}
+
 func looksTextual(contentType string, body []byte) bool {
 	ct := strings.ToLower(contentType)
 	for _, marker := range []string{"text/", "json", "xml", "javascript", "html", "x-www-form-urlencoded", "graphql", "yaml", "csv"} {
